@@ -57,6 +57,18 @@ pub(crate) fn run_sony_input_worker(
     let mut dongle_was_disconnected = false;
 
     while !slot.stop.load(Ordering::Relaxed) && !core.shutting_down.load(Ordering::Relaxed) {
+        if core.vigem_maintenance_active.load(Ordering::Relaxed) && vpad.is_plugged() {
+            vpad.unplug();
+            slot.game_rumble_packed.store(0, Ordering::Relaxed);
+            slot.game_lightbar_packed.store(0, Ordering::Relaxed);
+            let mut tel = slot.input_tel.lock();
+            tel.virtual_output_mode = pulsepad_core::VirtualControllerMode::NativeOnly;
+            tel.virtual_lane_number = 0;
+            tel.xinput_bus_full = false;
+            tel.game_rumble_lr = [0, 0];
+            drop(tel);
+            core.bump_structural_seq();
+        }
         if core.emergency_stop.load(Ordering::Relaxed) {
             desktop.release_all_held();
             vpad.reset_neutral();
@@ -214,8 +226,13 @@ pub(crate) fn run_sony_input_worker(
                 let estop = core.emergency_stop.load(Ordering::Relaxed);
                 let gyro_rs = desktop.process_frame(&state, &imu_cal, &profile, !estop);
 
-                // Ensure virtual controller mode matches effective profile policy (with 3s retry backoff on driver error)
-                let desired_vmode = effective_virtual_mode(model, profile.virtual_mode);
+                // Ensure virtual controller mode matches effective profile policy (with 3s retry backoff on driver error).
+                // During ViGEmBus install/update/uninstall maintenance, keep all virtual targets unplugged.
+                let desired_vmode = if core.vigem_maintenance_active.load(Ordering::Relaxed) {
+                    pulsepad_core::VirtualControllerMode::NativeOnly
+                } else {
+                    effective_virtual_mode(model, profile.virtual_mode)
+                };
                 if desired_vmode != pulsepad_core::VirtualControllerMode::Xbox360 {
                     xinput_bus_full = false;
                 }
@@ -279,9 +296,13 @@ pub(crate) fn run_sony_input_worker(
                 }
             }
             Ok(None) => {
-                // Woken by E-STOP / profile update / 250 ms idle timeout — sync virtual mode if changed!
+                // Woken by E-STOP / profile update / maintenance / 250 ms idle timeout — sync virtual mode if changed!
                 let profile = Arc::clone(&*slot.profile.read());
-                let desired_vmode = effective_virtual_mode(model, profile.virtual_mode);
+                let desired_vmode = if core.vigem_maintenance_active.load(Ordering::Relaxed) {
+                    pulsepad_core::VirtualControllerMode::NativeOnly
+                } else {
+                    effective_virtual_mode(model, profile.virtual_mode)
+                };
                 if desired_vmode != pulsepad_core::VirtualControllerMode::Xbox360 {
                     xinput_bus_full = false;
                 }
@@ -345,6 +366,18 @@ pub(crate) fn run_xbox_input_worker(
     let mut consecutive_misses = 0u32;
 
     while !slot.stop.load(Ordering::Relaxed) && !core.shutting_down.load(Ordering::Relaxed) {
+        if core.vigem_maintenance_active.load(Ordering::Relaxed) && vpad.is_plugged() {
+            vpad.unplug();
+            slot.game_rumble_packed.store(0, Ordering::Relaxed);
+            slot.game_lightbar_packed.store(0, Ordering::Relaxed);
+            let mut tel = slot.input_tel.lock();
+            tel.virtual_output_mode = pulsepad_core::VirtualControllerMode::NativeOnly;
+            tel.virtual_lane_number = 0;
+            tel.xinput_bus_full = false;
+            tel.game_rumble_lr = [0, 0];
+            drop(tel);
+            core.bump_structural_seq();
+        }
         let now = Instant::now();
         if last_batt_poll.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(5)) {
             last_batt_poll = Some(now);
@@ -390,7 +423,12 @@ pub(crate) fn run_xbox_input_worker(
         let gyro_rs = desktop.process_frame(&state, &Default::default(), &profile, !estop);
 
         // Physical Xbox defaults to NativeOnly under shared Xbox360 presets (zero double-input!)
-        let desired_vmode = effective_virtual_mode(model, profile.virtual_mode);
+        // and stays unplugged during ViGEmBus driver maintenance.
+        let desired_vmode = if core.vigem_maintenance_active.load(Ordering::Relaxed) {
+            pulsepad_core::VirtualControllerMode::NativeOnly
+        } else {
+            effective_virtual_mode(model, profile.virtual_mode)
+        };
         if vpad.active_mode() != desired_vmode {
             let _ = vpad.ensure_mode(desired_vmode);
             core.bump_structural_seq();

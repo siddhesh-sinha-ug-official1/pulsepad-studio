@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:pulsepad_studio/data/ffi/pulsepad_abi.dart';
 import 'package:pulsepad_studio/data/services/pulsepad_native_service.dart';
+import 'package:pulsepad_studio/domain/models/component_models.dart';
 import 'package:pulsepad_studio/domain/models/controller_models.dart';
 import 'package:pulsepad_studio/domain/models/profile_models.dart';
 import 'package:pulsepad_studio/ui/pulsepad_studio_app.dart';
 
-void main() {
+void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
   final PulsePadBackend backend = _openBackendWithFallback();
-  runApp(PulsePadStudioApp(backend: backend));
+  final initialNav = args.contains('--open-components') ? 3 : 0;
+  runApp(PulsePadStudioApp(backend: backend, initialNavIndex: initialNav));
 }
 
 PulsePadBackend _openBackendWithFallback() {
@@ -128,6 +130,30 @@ class _OfflineFallbackBackend implements PulsePadBackend {
 
   @override
   Future<bool> flushProfiles() async => true;
+
+  @override
+  Future<ComponentInventoryModel> queryComponents() async =>
+      ComponentInventoryModel.empty;
+
+  @override
+  Future<ComponentTaskStatusModel?> checkComponentUpdates() async => null;
+
+  @override
+  Future<ComponentTaskStatusModel> queryComponentTaskStatus() async =>
+      ComponentTaskStatusModel.idle;
+
+  @override
+  Future<ComponentTaskStatusModel?> installOrUpdateComponent(
+    ComponentId component,
+  ) async => null;
+
+  @override
+  Future<ComponentTaskStatusModel?> uninstallComponent(
+    ComponentId component,
+  ) async => null;
+
+  @override
+  Future<ComponentTaskStatusModel?> cancelComponentTask() async => null;
 
   @override
   void dispose() {}

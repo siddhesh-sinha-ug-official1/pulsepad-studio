@@ -26,10 +26,14 @@ class PulsePadStudioApp extends StatefulWidget {
     super.key,
     required this.backend,
     this.startPolling = true,
+    this.initialNavIndex = 0,
+    this.exitApp,
   });
 
   final PulsePadBackend backend;
   final bool startPolling;
+  final int initialNavIndex;
+  final Future<void> Function()? exitApp;
 
   @override
   State<PulsePadStudioApp> createState() => _PulsePadStudioAppState();
@@ -42,7 +46,12 @@ class _PulsePadStudioAppState extends State<PulsePadStudioApp> {
   @override
   void initState() {
     super.initState();
-    _vm = StudioViewModel(widget.backend, startPolling: widget.startPolling);
+    _vm = StudioViewModel(
+      widget.backend,
+      startPolling: widget.startPolling,
+      initialNavIndex: widget.initialNavIndex,
+      exitApp: widget.exitApp,
+    );
     _lifecycleListener = AppLifecycleListener(
       onStateChange: _vm.telemetry.setLifecycleState,
       onExitRequested: () async {
@@ -96,6 +105,7 @@ class _StudioShell extends StatelessWidget {
             children: [
               _buildTopBar(context, activeSlots, snap),
               const Divider(height: 1, color: StudioColors.borderSubtle),
+              if (vm.rebootRecommendedBanner) _buildRebootBanner(context),
               if (vm.bannerMessage != null) _buildBanner(context),
               Expanded(
                 child: LayoutBuilder(
@@ -285,6 +295,39 @@ class _StudioShell extends StatelessWidget {
               ),
               const SizedBox(width: 10),
 
+              // Optional Update Available Pill (only visible after user-triggered check finds newer release)
+              if (vm.componentInventory.appUpdateAvailable) ...[
+                Tooltip(
+                  message:
+                      'PulsePad Studio v${vm.componentInventory.appLatestVersion ?? ''} is available — click to review and update',
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: StudioColors.emerald.withValues(
+                        alpha: 0.16,
+                      ),
+                      foregroundColor: StudioColors.emerald,
+                      side: BorderSide(
+                        color: StudioColors.emerald.withValues(alpha: 0.55),
+                      ),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compact ? 8 : 10,
+                        vertical: 8,
+                      ),
+                    ),
+                    onPressed: () => vm.selectNav(3),
+                    icon: const Icon(Icons.system_update_alt_rounded, size: 15),
+                    label: Text(
+                      'Update v${vm.componentInventory.appLatestVersion ?? ''}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+
               // Profile Rules & Auto-Switch Button
               Tooltip(
                 message:
@@ -425,6 +468,45 @@ class _StudioShell extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildRebootBanner(BuildContext context) {
+    return Container(
+      color: StudioColors.amber.withValues(alpha: 0.14),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.restart_alt_rounded,
+            size: 16,
+            color: StudioColors.amber,
+          ),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'Windows reboot recommended to finish applying driver changes (e.g., HidHide filter driver).',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: StudioColors.textPrimary,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Dismiss reboot notice',
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+            onPressed: vm.dismissRebootBanner,
+            icon: const Icon(
+              Icons.close_rounded,
+              size: 16,
+              color: StudioColors.textSecondary,
+            ),
+          ),
+        ],
       ),
     );
   }

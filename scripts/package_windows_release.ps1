@@ -96,22 +96,22 @@ Prerequisites & SmartScreen
 - Unsigned binary note: Windows SmartScreen may prompt on first run. Verify SHA256SUMS.txt
   from the official GitHub Release, then select "More info -> Run anyway".
 
-Optional WHQL Drivers (Not Bundled)
------------------------------------
+Optional WHQL Drivers & Built-In Component Manager
+--------------------------------------------------
 - Native Passthrough (NativeOnly) works with ZERO extra drivers.
-- Virtual Xbox 360 / DualShock 4 emulation requires ViGEmBus (v1.22.0).
-- Hiding physical pads to prevent double-input requires HidHide (v1.5.230.0)
-  (requires Admin UAC + reboot; add pulsepad_studio.exe in HidHide Configuration Client,
-  then close HidHide Configuration Client so PulsePad Studio can access it).
+- Open Devices & System -> Components, Drivers & Updates inside PulsePad Studio
+  to inspect installed versions, check for updates on demand, install/update/uninstall
+  WHQL ViGEmBus or HidHide safely, or self-update PulsePad Studio in place.
 - Emergency Recovery: If a crash ever leaves a controller hidden from games, open
   HidHide Configuration Client -> Devices -> uncheck your controller and reconnect it.
 
 Settings, Diagnostics & Uninstall
 ---------------------------------
 - User profiles are saved in: %LOCALAPPDATA%\PulsePadStudio\profiles.json
-- Diagnostic CLI: .\pulsepad-hil.exe probe (read-only) and .\pulsepad-hil.exe driver-probe
-- Uninstall: Use Windows Settings -> Apps (Installer) or delete this folder (Portable).
-  To remove saved profiles as well, delete %LOCALAPPDATA%\PulsePadStudio.
+- Diagnostic CLI: .\pulsepad-hil.exe probe, .\pulsepad-hil.exe components, and .\pulsepad-hil.exe driver-probe
+- Uninstall: Use Devices & System -> Components, Drivers & Updates -> Uninstall App (Installed mode),
+  Windows Settings -> Apps (Installer), or delete this folder (Portable).
+  To remove saved profiles too, delete %LOCALAPPDATA%\PulsePadStudio.
 
 Project & Issue Tracker
 -----------------------
@@ -213,8 +213,8 @@ See LICENSE and THIRD_PARTY_NOTICES.md in this folder for license terms and attr
         }
     }
 
-    # Stripped-PATH execution of extracted pulsepad-hil.exe (--help and probe)
-    foreach ($hilArgs in @('--help', 'probe')) {
+    # Stripped-PATH execution of extracted pulsepad-hil.exe (--help, probe, and components)
+    foreach ($hilArgs in @('--help', 'probe', 'components')) {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = Join-Path $verifyDir 'pulsepad-hil.exe'
         $psi.Arguments = $hilArgs
@@ -239,18 +239,21 @@ See LICENSE and THIRD_PARTY_NOTICES.md in this folder for license terms and attr
             if ($proc.ExitCode -ne 0) {
                 throw "pulsepad-hil.exe $hilArgs exited with $($proc.ExitCode): $stderr"
             }
-            $majorMinor = if ($Version -match '^(\d+\.\d+)') { [regex]::Escape($Matches[1]) } else { '2\.2' }
+            $majorMinor = if ($Version -match '^(\d+\.\d+)') { [regex]::Escape($Matches[1]) } else { throw "Invalid version format: $Version" }
             if ($hilArgs -eq '--help' -and $stdout -notmatch "v$majorMinor") {
                 throw "pulsepad-hil.exe --help did not report v$majorMinor banner: $stdout"
             }
-            if ($hilArgs -eq 'probe' -and $stdout -notmatch "PulsePad Studio v$majorMinor Hardware") {
+            if ($hilArgs -eq 'probe' -and $stdout -notmatch "PulsePad Studio v$majorMinor(?:\.\d+)? Hardware") {
                 throw "pulsepad-hil.exe probe did not report v$majorMinor header: $stdout"
+            }
+            if ($hilArgs -eq 'components' -and $stdout -notmatch "Offline Component Inventory") {
+                throw "pulsepad-hil.exe components did not report Offline Component Inventory: $stdout"
             }
         } finally {
             $proc.Dispose()
         }
     }
-    Write-Output "Hermetic Portable Zip smoke check PASSED (stripped PATH, manifest, SHA256, HIL v2.2)."
+    Write-Output "Hermetic Portable Zip smoke check PASSED (stripped PATH, manifest, SHA256, HIL v$Version)."
 } finally {
     if (Test-Path $stageRoot) {
         Remove-Item -Recurse -Force $stageRoot -ErrorAction SilentlyContinue

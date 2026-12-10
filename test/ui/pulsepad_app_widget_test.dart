@@ -2,16 +2,25 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pulsepad_studio/data/services/pulsepad_native_service.dart';
+import 'package:pulsepad_studio/domain/models/component_models.dart';
 import 'package:pulsepad_studio/domain/models/controller_models.dart';
 import 'package:pulsepad_studio/domain/models/profile_models.dart';
 import 'package:pulsepad_studio/ui/pulsepad_studio_app.dart';
 
 class _FakeStudioBackend implements PulsePadBackend {
-  _FakeStudioBackend({this.eightPadMode = false, this.hidhideBusy = false});
+  _FakeStudioBackend({
+    this.eightPadMode = false,
+    this.hidhideBusy = false,
+    this.appUpdateAvailable = false,
+  });
 
   final bool eightPadMode;
   final bool hidhideBusy;
+  final bool appUpdateAvailable;
   final List<Map<String, dynamic>> commands = [];
+  final List<ComponentId> installedComponents = [];
+  final List<ComponentId> uninstalledComponents = [];
+  int checkUpdatesCalls = 0;
   bool emergencyStop = false;
   bool cloaked = false;
   int structuralSeq = 1;
@@ -358,6 +367,133 @@ class _FakeStudioBackend implements PulsePadBackend {
   Future<bool> flushProfiles() async => true;
 
   @override
+  Future<ComponentInventoryModel> queryComponents() async =>
+      ComponentInventoryModel(
+        appVersion: '2.3.0',
+        installMode: ComponentInstallMode.installed,
+        installDir: r'C:\Users\User\AppData\Local\Programs\PulsePad Studio',
+        entries: [
+          ComponentEntryModel(
+            id: ComponentId.pulsepadStudio,
+            displayName: 'PulsePad Studio',
+            publisher: 'Siddhesh Sinha',
+            installed: true,
+            installMode: ComponentInstallMode.installed,
+            installedVersion: '2.3.0',
+            latestVersion: appUpdateAvailable ? '2.4.0' : '2.3.0',
+            updateStatus: appUpdateAvailable
+                ? ComponentUpdateStatus.updateAvailable
+                : ComponentUpdateStatus.upToDate,
+            healthSummary:
+                'Installed (Per-User Windows Installer). In-place self-updates and uninstall supported.',
+            requiresAdmin: false,
+            rebootMayBeRequired: false,
+            canInstallOrUpdate: true,
+            canUninstall: true,
+            releaseUrl:
+                'https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/releases',
+          ),
+          const ComponentEntryModel(
+            id: ComponentId.vigembus,
+            displayName: 'ViGEmBus Virtual Controller Driver',
+            publisher: 'Nefarius Software Solutions e.U.',
+            installed: true,
+            installMode: ComponentInstallMode.systemDriver,
+            installedVersion: '1.22.0',
+            latestVersion: '1.22.0',
+            updateStatus: ComponentUpdateStatus.upToDate,
+            healthSummary:
+                'Active. WHQL-signed virtual Xbox 360 & DualShock 4 driver ready.',
+            requiresAdmin: true,
+            rebootMayBeRequired: false,
+            canInstallOrUpdate: true,
+            canUninstall: true,
+            releaseUrl: 'https://github.com/nefarius/ViGEmBus/releases',
+          ),
+          const ComponentEntryModel(
+            id: ComponentId.hidhide,
+            displayName: 'HidHide Double-Input Shield',
+            publisher: 'Nefarius Software Solutions e.U.',
+            installed: true,
+            installMode: ComponentInstallMode.systemDriver,
+            installedVersion: '1.5.230',
+            latestVersion: '1.5.230',
+            updateStatus: ComponentUpdateStatus.upToDate,
+            healthSummary: 'Installed, allow-listed, and ready.',
+            requiresAdmin: true,
+            rebootMayBeRequired: true,
+            canInstallOrUpdate: true,
+            canUninstall: true,
+            releaseUrl: 'https://github.com/nefarius/HidHide/releases',
+          ),
+          const ComponentEntryModel(
+            id: ComponentId.vcredistX64,
+            displayName: 'Microsoft Visual C++ x64 Runtime',
+            publisher: 'Microsoft Corporation',
+            installed: true,
+            installMode: ComponentInstallMode.systemRuntime,
+            installedVersion: '14.52.37029',
+            latestVersion: '14.x Latest (Microsoft)',
+            updateStatus: ComponentUpdateStatus.upToDate,
+            healthSummary:
+                'Installed (shared Windows C++ x64 runtime). Repair/update available; uninstall disabled.',
+            requiresAdmin: true,
+            rebootMayBeRequired: false,
+            canInstallOrUpdate: true,
+            canUninstall: false,
+            releaseUrl: 'https://aka.ms/vs/17/release/vc_redist.x64.exe',
+          ),
+        ],
+      );
+
+  @override
+  Future<ComponentTaskStatusModel?> checkComponentUpdates() async {
+    checkUpdatesCalls++;
+    return const ComponentTaskStatusModel(
+      state: ComponentTaskState.succeeded,
+      phase: ComponentTaskPhase.complete,
+      action: 'check_updates',
+      message: 'All component versions checked against official releases.',
+    );
+  }
+
+  @override
+  Future<ComponentTaskStatusModel> queryComponentTaskStatus() async =>
+      ComponentTaskStatusModel.idle;
+
+  @override
+  Future<ComponentTaskStatusModel?> installOrUpdateComponent(
+    ComponentId component,
+  ) async {
+    installedComponents.add(component);
+    return ComponentTaskStatusModel(
+      state: ComponentTaskState.succeeded,
+      phase: ComponentTaskPhase.complete,
+      component: component,
+      action: 'install_or_update',
+      message: '${component.defaultTitle} updated.',
+    );
+  }
+
+  @override
+  Future<ComponentTaskStatusModel?> uninstallComponent(
+    ComponentId component,
+  ) async {
+    uninstalledComponents.add(component);
+    return ComponentTaskStatusModel(
+      state: ComponentTaskState.succeeded,
+      phase: ComponentTaskPhase.complete,
+      component: component,
+      action: 'uninstall',
+      message: '${component.defaultTitle} uninstalled.',
+    );
+  }
+
+  @override
+  Future<ComponentTaskStatusModel?> cancelComponentTask() async =>
+      ComponentTaskStatusModel.idle;
+
+  @override
   void dispose() {}
 }
 
@@ -484,11 +620,11 @@ void main() {
         );
         expect(find.text('Wireless Bluetooth Controllers'), findsOneWidget);
         await tester.scrollUntilVisible(
-          find.text('PC Game Compatibility Drivers'),
+          find.text('Components, Drivers & Updates'),
           220,
           scrollable: devicesScroll,
         );
-        expect(find.text('PC Game Compatibility Drivers'), findsOneWidget);
+        expect(find.text('Components, Drivers & Updates'), findsOneWidget);
 
         // Toggle Top-Bar Diagnostics Drawer ON & verify All-Pads Matrix + Visualizers
         await tester.tap(find.text('Diagnostics'));
@@ -667,4 +803,66 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Component Manager renders all 4 components, top-bar Update pill, confirmation dialog, and --open-components',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final backend = _FakeStudioBackend(appUpdateAvailable: true);
+      await tester.pumpWidget(
+        PulsePadStudioApp(
+          backend: backend,
+          startPolling: false,
+          initialNavIndex: 0,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Top-bar Update pill appears and routes straight to Devices & System
+      expect(find.text('Update v2.4.0'), findsOneWidget);
+      await tester.tap(find.text('Update v2.4.0'));
+      await tester.pumpAndSettle();
+
+      // Scroll down to Components, Drivers & Updates card
+      await tester.scrollUntilVisible(
+        find.text('Components, Drivers & Updates'),
+        250,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Components, Drivers & Updates'), findsOneWidget);
+      expect(find.text('Check for Updates'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Microsoft Visual C++ x64 Runtime'),
+        250,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('ViGEmBus Virtual Controller Driver'), findsOneWidget);
+      expect(find.text('HidHide Double-Input Shield'), findsOneWidget);
+      expect(find.text('Microsoft Visual C++ x64 Runtime'), findsOneWidget);
+
+      // Clicking Update to v2.4.0 opens the License + SHA-256 confirmation dialog before invoking backend
+      await tester.scrollUntilVisible(
+        find.text('Update to v2.4.0'),
+        -200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Update to v2.4.0'));
+      await tester.pumpAndSettle();
+      expect(find.text('Update PulsePad Studio?'), findsOneWidget);
+      expect(find.textContaining('All Rights Reserved'), findsOneWidget);
+      expect(backend.installedComponents, isEmpty);
+
+      await tester.tap(find.text('Continue to Update'));
+      await tester.pumpAndSettle();
+      expect(backend.installedComponents, [ComponentId.pulsepadStudio]);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

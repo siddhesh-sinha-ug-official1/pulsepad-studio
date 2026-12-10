@@ -5,7 +5,7 @@
 PulsePad Studio is currently under a strict **All Rights Reserved — No License Granted** copyright hold (see [`LICENSE`](LICENSE)) while final licensing is being decided. No rights to use, copy, modify, fork, compile, or redistribute are granted without prior written permission from the copyright holder.
 
 - **What is welcomed right now:**
-  - Detailed [bug reports](https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/issues/new?template=bug_report.yml) with sanitized `pulsepad-hil.exe probe` / `driver-probe` output
+  - Detailed [bug reports](https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/issues/new?template=bug_report.yml) with sanitized `pulsepad-hil.exe probe` / `components` / `driver-probe` output
   - Hardware compatibility reports (DualSense / DualSense Edge / DualShock 4 / Xbox models, Bluetooth adapters, Windows builds)
   - [Feature requests](https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/issues/new?template=feature_request.yml) aligned with our strictly 1:1 non-macro policy
 - **Code pull requests & forks:** Unsolicited code pull requests, forks, or derivative works are not accepted without prior written permission from the copyright holder while this copyright hold is active.

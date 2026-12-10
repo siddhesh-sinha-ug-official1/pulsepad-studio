@@ -1,7 +1,8 @@
-//! Standalone Hardware-in-the-Loop (HIL) Verification CLI for PulsePad Studio v2.2.
+//! Standalone Hardware-in-the-Loop (HIL) Verification CLI for PulsePad Studio.
 //!
 //! Commands:
 //! - `probe`           : Read-only enumeration of physical Sony HID + Xbox PnP/XInput, BT candidates, and WASAPI topology.
+//! - `components`      : Offline read-only inventory of PulsePad Studio, ViGEmBus, HidHide, and VC++ x64 Runtime.
 //! - `driver-probe [--live-input]` : Live ViGEmBus + HidHide verification (strictly neutral virtual reports by default).
 //! - `input-soak [s]`  : Silent read-only capture logging real input Hz, CRC drops, battery, jack & mute bits.
 //! - `speaker-tone <ds5|ds4> <speaker|headset> [secs] [period_us]` : Hardware test tone over BT.
@@ -32,6 +33,7 @@ use pulsepad_protocol::dualsense::{
     extract_dualsense_bt_mic_frame, parse_dualsense_input, valid_flag0, valid_flag1,
 };
 use pulsepad_win::bluetooth::list_bt_controllers;
+use pulsepad_win::components;
 use pulsepad_win::engine::HighResPacer;
 use pulsepad_win::hid::{
     OverlappedHidHandle, enumerate_sony_hid_controllers, format_guid_braced,
@@ -91,10 +93,14 @@ fn main() {
             let live_input = args.iter().any(|a| a == "--live-input");
             run_driver_probe(live_input);
         }
+        "components" => {
+            run_components_probe();
+        }
         _ => {
-            println!("PulsePad Studio HIL CLI (v2.2)");
+            println!("PulsePad Studio HIL CLI (v{})", env!("CARGO_PKG_VERSION"));
             println!("Usage:");
             println!("  pulsepad-hil probe");
+            println!("  pulsepad-hil components");
             println!("  pulsepad-hil driver-probe [--live-input]");
             #[cfg(debug_assertions)]
             println!("  pulsepad-hil keepalive");
@@ -379,7 +385,7 @@ fn run_loopback_test(dest_arg: &str, secs: u64, stop: &AtomicBool) {
 }
 
 fn run_probe() {
-    println!("=== PulsePad Studio v2.2 Hardware & OS Probe ===");
+    println!("=== PulsePad Studio v{} Hardware & OS Probe ===", env!("CARGO_PKG_VERSION"));
     println!(
         "Windows Build: {} (Process Loopback Supported: {})",
         windows_build_number(),
@@ -569,10 +575,37 @@ fn run_input_soak(secs: u64, stop: &AtomicBool) {
     );
 }
 
+fn run_components_probe() {
+    println!(
+        "=== PulsePad Studio v{} Offline Component Inventory ===",
+        env!("CARGO_PKG_VERSION")
+    );
+    let vg_live = probe_vigem_installed();
+    let hh_live = hidhide::query_status();
+    let inv = components::query_inventory_offline(vg_live, &hh_live);
+    println!("Install Mode: {:?}", inv.install_mode);
+    for entry in &inv.entries {
+        println!(
+            "  [{:?}] {} | installed={} | version={} | mode={:?} | uninstallable={} | status={:?}",
+            entry.id,
+            entry.display_name,
+            entry.installed,
+            entry.installed_version.as_deref().unwrap_or("none"),
+            entry.install_mode,
+            entry.can_uninstall,
+            entry.update_status
+        );
+        println!("    {}", entry.health_summary);
+    }
+}
+
 /// Live end-to-end verification of clean-room ViGEmBus (Xbox 360 + DualShock 4) and HidHide IOCTLs.
 /// Submits strictly neutral inputs by default (`--live-input` opts into synthetic R2 pull).
 fn run_driver_probe(live_input: bool) {
-    println!("=== PulsePad Studio v2.2 Live Driver Probe (Clean-Room ViGEmBus + HidHide) ===");
+    println!(
+        "=== PulsePad Studio v{} Live Driver Probe (Clean-Room ViGEmBus + HidHide) ===",
+        env!("CARGO_PKG_VERSION")
+    );
     let vg_ok = probe_vigem_installed();
     println!("[ViGEmBus] Connectable (IOCTL_VIGEM_CHECK_VERSION): {vg_ok}");
     if vg_ok {

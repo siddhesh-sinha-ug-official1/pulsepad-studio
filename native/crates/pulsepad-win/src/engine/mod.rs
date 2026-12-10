@@ -16,6 +16,7 @@ pub mod supervisor;
 pub use slot_output::HighResPacer;
 
 use crate::bluetooth;
+use crate::components::ComponentManager;
 use crate::hidhide::{HidHideManager, HidHideStatus};
 use crate::profiles::{load_profile_store, save_profile_store};
 use crate::virtual_pad::probe_vigem_installed;
@@ -341,7 +342,10 @@ pub struct PulsePadEngineCore {
     pub hh_self_whitelisted: Arc<AtomicBool>,
     pub hidhide_recovery_pending: Arc<AtomicBool>,
     pub profiles_corrupt_recovered: Arc<AtomicBool>,
+    pub vigem_maintenance_active: Arc<AtomicBool>,
+    pub hidhide_maintenance_active: Arc<AtomicBool>,
     pub hidhide_manager: Arc<Mutex<HidHideManager>>,
+    pub components: Arc<ComponentManager>,
     pub audio_hub: Arc<SharedAudioCaptureHub>,
     pub profile_write_mu: Arc<Mutex<()>>,
     pub profile_store: Arc<RwLock<ProfileStore>>,
@@ -397,7 +401,10 @@ impl PulsePadEngineCore {
             hh_self_whitelisted: Arc::new(AtomicBool::new(false)),
             hidhide_recovery_pending: Arc::new(AtomicBool::new(false)),
             profiles_corrupt_recovered: Arc::new(AtomicBool::new(corrupt_recovered)),
+            vigem_maintenance_active: Arc::new(AtomicBool::new(false)),
+            hidhide_maintenance_active: Arc::new(AtomicBool::new(false)),
             hidhide_manager: Arc::new(Mutex::new(HidHideManager::new())),
+            components: Arc::new(ComponentManager::new()),
             audio_hub: SharedAudioCaptureHub::new(),
             profile_write_mu: Arc::new(Mutex::new(())),
             profile_store: Arc::new(RwLock::new(loaded_store)),
@@ -878,6 +885,7 @@ impl PulsePadEngineCore {
     pub fn shutdown(&self) {
         let already = self.shutting_down.swap(true, Ordering::SeqCst);
         if !already {
+            self.components.shutdown();
             self.emergency_stop.store(true, Ordering::SeqCst);
             self.wake_all_slots_urgent();
             let _ = self.cmd_tx.try_send(EngineCommand::Shutdown);

@@ -24,5 +24,5 @@ body:
     attributes:
       label: Design Alignment
       options:
-        - label: I confirm this request aligns with PulsePad Studio's offline, strictly 1:1 non-macro competitive policy (no macros, rapid-fire, anti-recoil, or anti-cheat bypasses).
+        - label: I confirm this request aligns with PulsePad Studio's offline-by-default (zero telemetry, zero background traffic), strictly 1:1 non-macro competitive policy (no macros, rapid-fire, anti-recoil, or anti-cheat bypasses).
           required: true

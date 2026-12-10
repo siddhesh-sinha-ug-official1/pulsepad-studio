@@ -14,6 +14,7 @@
 use parking_lot::RwLock;
 use pulsepad_core::{AudioErrorCode, AudioRouteTarget, ControllerProfile};
 use pulsepad_win::bluetooth;
+use pulsepad_win::components::ComponentId;
 use pulsepad_win::engine::{EngineCommand, MAX_CONTROLLER_SLOTS, PulsePadEngineCore};
 use pulsepad_win::hidhide::HidHideStatus;
 use pulsepad_win::wasapi;
@@ -522,6 +523,16 @@ enum JsonRpcRequest {
         active_inquiry: bool,
     },
     QueryAudioTopology,
+    ComponentsQuery,
+    ComponentsCheckUpdates,
+    ComponentsTaskStatus,
+    ComponentsInstallOrUpdate {
+        component: ComponentId,
+    },
+    ComponentsUninstall {
+        component: ComponentId,
+    },
+    ComponentsCancelTask,
 }
 
 #[derive(Serialize)]
@@ -1017,6 +1028,33 @@ pub unsafe extern "C" fn pulsepad_invoke_json(
                     sessions,
                 };
                 serde_json::to_string(&topo).map_err(|e| e.to_string())
+            }
+            JsonRpcRequest::ComponentsQuery => {
+                let inv = handle.core.components.query_inventory(&handle.core);
+                serde_json::to_string(&inv).map_err(|e| e.to_string())
+            }
+            JsonRpcRequest::ComponentsCheckUpdates => handle
+                .core
+                .components
+                .start_check_updates(Arc::clone(&handle.core))
+                .and_then(|st| serde_json::to_string(&st).map_err(|e| e.to_string())),
+            JsonRpcRequest::ComponentsTaskStatus => {
+                let st = handle.core.components.task_status();
+                serde_json::to_string(&st).map_err(|e| e.to_string())
+            }
+            JsonRpcRequest::ComponentsInstallOrUpdate { component } => handle
+                .core
+                .components
+                .start_install_or_update(Arc::clone(&handle.core), component)
+                .and_then(|st| serde_json::to_string(&st).map_err(|e| e.to_string())),
+            JsonRpcRequest::ComponentsUninstall { component } => handle
+                .core
+                .components
+                .start_uninstall(Arc::clone(&handle.core), component)
+                .and_then(|st| serde_json::to_string(&st).map_err(|e| e.to_string())),
+            JsonRpcRequest::ComponentsCancelTask => {
+                let st = handle.core.components.cancel_task();
+                serde_json::to_string(&st).map_err(|e| e.to_string())
             }
         })
     }))

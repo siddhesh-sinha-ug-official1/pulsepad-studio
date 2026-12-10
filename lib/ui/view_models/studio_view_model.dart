@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:ui' show AppExitType;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show ServicesBinding;
 import 'package:pulsepad_studio/data/services/pulsepad_native_service.dart';
+import 'package:pulsepad_studio/domain/models/component_models.dart';
 import 'package:pulsepad_studio/domain/models/controller_models.dart';
 import 'package:pulsepad_studio/domain/models/profile_models.dart';
 
@@ -262,11 +265,24 @@ class TelemetryNotifier extends ChangeNotifier {
 /// Single source of truth: all editable hardware parameters live directly on
 /// `currentProfile` (zero stale duplicate mirror fields).
 class StudioViewModel extends ChangeNotifier {
-  StudioViewModel(this.backend, {bool startPolling = true}) {
+  StudioViewModel(
+    this.backend, {
+    bool startPolling = true,
+    int initialNavIndex = 0,
+    Future<void> Function()? exitApp,
+  }) : selectedNavIndex = initialNavIndex.clamp(0, 3),
+       _exitApp =
+           exitApp ??
+           (() async {
+             await ServicesBinding.instance.exitApplication(
+               AppExitType.cancelable,
+             );
+           }) {
     telemetry = TelemetryNotifier(
       backend,
       onStructuralChange: _handleStructuralSnapshot,
     );
+    telemetry.setSpectrumVisible(selectedNavIndex == 1);
     if (startPolling) {
       telemetry.start();
     } else {
@@ -276,11 +292,12 @@ class StudioViewModel extends ChangeNotifier {
   }
 
   final PulsePadBackend backend;
+  final Future<void> Function() _exitApp;
   late final TelemetryNotifier telemetry;
 
   int selectedSlotIndex = 0;
   /// 4 primary left-rail views: 0=Controls, 1=Audio&Haptics, 2=Lighting, 3=Devices & System.
-  int selectedNavIndex = 0;
+  int selectedNavIndex;
   ControllerHeroRegion selectedHeroRegion = ControllerHeroRegion.buttons;
 
   /// Top-bar toggleable live Diagnostics Drawer (`0` widgets mounted when closed!).
@@ -288,6 +305,9 @@ class StudioViewModel extends ChangeNotifier {
 
   ProfileStoreModel profileStore = ProfileStoreModel.fallback();
   DriverEnvModel driverEnv = const DriverEnvModel();
+  ComponentInventoryModel componentInventory = ComponentInventoryModel.empty;
+  ComponentTaskStatusModel componentTask = ComponentTaskStatusModel.idle;
+  bool rebootRecommendedBanner = false;
   AudioTopology audioTopology = AudioTopology.empty;
   List<BtCandidate> btCandidates = const [];
   bool btScanning = false;
@@ -319,8 +339,12 @@ class StudioViewModel extends ChangeNotifier {
   String? bannerMessage;
   bool _shownHidHideRecoveryNotice = false;
   bool _shownCorruptProfileNotice = false;
+  bool _shownLastUpdateErrNotice = false;
   int _lastAudioTopologySeqSeen = 0;
   Timer? _topoRefreshTimer;
+  Timer? _componentTaskTimer;
+  bool _componentPollInFlight = false;
+  bool _componentExitTriggered = false;
   int _profileEditSeq = 0;
   int _driverEnvSeq = 0;
   bool _disposed = false;
@@ -543,6 +567,7 @@ class StudioViewModel extends ChangeNotifier {
       guard(backend.queryDriverEnv()),
       guard(backend.queryAudioTopology()),
       guard(backend.queryBtCandidates(activeInquiry: false)),
+      guard(backend.queryComponents()),
     ]);
     if (_disposed) return;
 
@@ -550,6 +575,7 @@ class StudioViewModel extends ChangeNotifier {
     final env = results[1] as DriverEnvModel?;
     final topo = results[2] as AudioTopology?;
     final bt = results[3] as List<BtCandidate>?;
+    final comp = results[4] as ComponentInventoryModel?;
 
     if (profiles != null && _profileEditSeq == editSeqBefore) {
       profileStore = profiles;
@@ -563,7 +589,140 @@ class StudioViewModel extends ChangeNotifier {
     if (bt != null) {
       btCandidates = bt;
     }
+    if (comp != null) {
+      componentInventory = comp;
+      if (!_shownLastUpdateErrNotice &&
+          comp.lastUpdateError != null &&
+          comp.lastUpdateError!.isNotEmpty) {
+        _shownLastUpdateErrNotice = true;
+        bannerMessage = 'Previous update notice: ${comp.lastUpdateError}';
+      }
+    }
     notifyListeners();
+  }
+
+  /// Offline refresh of local component/driver inventory (0 network requests).
+  Future<void> refreshComponents() async {
+    try {
+      final inv = await backend.queryComponents();
+      if (_disposed) return;
+      componentInventory = inv;
+      notifyListeners();
+    } catch (_) {
+      // Preserve current view gracefully in offline/test mode
+    }
+  }
+
+  /// User-triggered on-demand update check (zero background/automatic network traffic).
+  Future<void> checkComponentUpdates() async {
+    if (componentTask.isRunning) return;
+    final status = await backend.checkComponentUpdates();
+    if (_disposed) return;
+    if (status == null) {
+      bannerMessage = backend.lastError.isNotEmpty
+          ? backend.lastError
+          : 'Could not start update check.';
+      notifyListeners();
+      return;
+    }
+    _applyComponentTaskStatus(status);
+  }
+
+  /// User-confirmed install or in-place update for a managed component.
+  Future<void> installOrUpdateComponent(ComponentId component) async {
+    if (componentTask.isRunning) return;
+    final status = await backend.installOrUpdateComponent(component);
+    if (_disposed) return;
+    if (status == null) {
+      bannerMessage = backend.lastError.isNotEmpty
+          ? backend.lastError
+          : 'Could not start ${component.defaultTitle} installation.';
+      notifyListeners();
+      return;
+    }
+    _applyComponentTaskStatus(status);
+  }
+
+  /// User-confirmed safe uninstall for PulsePad Studio, ViGEmBus, or HidHide.
+  Future<void> uninstallComponent(ComponentId component) async {
+    if (componentTask.isRunning) return;
+    final status = await backend.uninstallComponent(component);
+    if (_disposed) return;
+    if (status == null) {
+      bannerMessage = backend.lastError.isNotEmpty
+          ? backend.lastError
+          : 'Could not start ${component.defaultTitle} uninstall.';
+      notifyListeners();
+      return;
+    }
+    _applyComponentTaskStatus(status);
+  }
+
+  Future<void> cancelComponentTask() async {
+    final status = await backend.cancelComponentTask();
+    if (_disposed || status == null) return;
+    _applyComponentTaskStatus(status);
+  }
+
+  void dismissRebootBanner() {
+    rebootRecommendedBanner = false;
+    notifyListeners();
+  }
+
+  void _applyComponentTaskStatus(ComponentTaskStatusModel status) {
+    componentTask = status;
+    if (status.isRunning) {
+      _componentTaskTimer ??= Timer.periodic(
+        const Duration(milliseconds: 250),
+        (_) => unawaited(_pollComponentTask()),
+      );
+      notifyListeners();
+      return;
+    }
+
+    _componentTaskTimer?.cancel();
+    _componentTaskTimer = null;
+
+    if (status.rebootRecommended) {
+      rebootRecommendedBanner = true;
+    }
+    if (status.state == ComponentTaskState.failed &&
+        status.error != null &&
+        status.error!.isNotEmpty) {
+      bannerMessage = status.error;
+    } else if (status.message.isNotEmpty && status.isTerminal) {
+      bannerMessage = status.message;
+    }
+
+    notifyListeners();
+    unawaited(refreshComponents());
+    unawaited(refreshDriverEnv());
+
+    if (status.requiresAppExit && !_componentExitTriggered) {
+      _componentExitTriggered = true;
+      unawaited(_performCleanHandoffExit());
+    }
+  }
+
+  Future<void> _pollComponentTask() async {
+    if (_disposed || _componentPollInFlight) return;
+    _componentPollInFlight = true;
+    try {
+      final next = await backend.queryComponentTaskStatus();
+      if (_disposed) return;
+      _applyComponentTaskStatus(next);
+    } catch (_) {
+      // Keep polling safely until cancelled or disposed
+    } finally {
+      _componentPollInFlight = false;
+    }
+  }
+
+  Future<void> _performCleanHandoffExit() async {
+    await flushProfilesForExit();
+    if (!_disposed) {
+      await _exitApp();
+    }
   }
 
   void selectNav(int index) {
@@ -1315,6 +1474,8 @@ class StudioViewModel extends ChangeNotifier {
   void dispose() {
     _topoRefreshTimer?.cancel();
     _topoRefreshTimer = null;
+    _componentTaskTimer?.cancel();
+    _componentTaskTimer = null;
     _cancelAllMotorPulseTimers();
     _disposed = true;
     telemetry.dispose();

@@ -2,9 +2,10 @@
   <img src="assets/icon/pulsepad_icon.png" alt="PulsePad Studio Icon" width="112" height="112" />
   <h1>PulsePad Studio</h1>
   <p>
-    A 100% offline, low-latency <strong>Windows x64 Multi-Controller Hub</strong> (Flutter + Rust) for
+    An offline-by-default (zero telemetry, zero background traffic), low-latency <strong>Windows x64 Multi-Controller Hub</strong> (Flutter + Rust) for
     <strong>Sony DualSense / DualSense Edge</strong>, <strong>DualShock 4</strong>, and <strong>Xbox</strong> controllers
-    over Bluetooth, USB, and Xbox Wireless Adapters — supporting up to <strong>8 simultaneous controllers</strong>.
+    over Bluetooth, USB, and Xbox Wireless Adapters — supporting up to <strong>8 simultaneous controllers</strong>,
+    plus a built-in <strong>Component Package Manager &amp; Verified In-Place Self-Updater</strong>.
   </p>
   <p>
     <a href="https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/actions/workflows/windows-ci.yml"><img src="https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/actions/workflows/windows-ci.yml/badge.svg" alt="Windows CI" /></a>
@@ -26,6 +27,10 @@
 | Audio & Haptics Hub | Lighting + Docked Live Diagnostics |
 | :---: | :---: |
 | ![PulsePad Studio Audio & Haptics](docs/screenshots/audio-haptics.png) | ![PulsePad Studio Lighting & Diagnostics](docs/screenshots/lighting-diagnostics.png) |
+
+### Built-In Component Package Manager & Verified Self-Updater
+![PulsePad Studio Component Manager](docs/screenshots/components-updates.png)
+*Offline-by-default inventory of PulsePad Studio (Installed/Portable), ViGEmBus, HidHide, and VC++ x64 Runtime, with explicit user-triggered update checks, Authenticode/SHA-256 verification, in-place self-updates, and fail-closed HidHide uninstall protection.*
 
 ---
 
@@ -57,7 +62,7 @@
 
 1. Go to [**GitHub Releases**](https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/releases/latest) and download **`PulsePad-Studio-Windows-x64-Setup.exe`** and **`SHA256SUMS.txt`**.
 2. Verify the SHA-256 checksum (see [Verify Checksums](#verify-sha-256-checksums)).
-3. Run `PulsePad-Studio-Windows-x64-Setup.exe` — installs per-user into `%LOCALAPPDATA%\Programs\PulsePad Studio` with **no Administrator UAC prompt**, creates a Start Menu shortcut (and optional Desktop shortcut), and preserves your saved profiles on upgrades.
+3. Run `PulsePad-Studio-Windows-x64-Setup.exe` — installs per-user into `%LOCALAPPDATA%\Programs\PulsePad Studio` with **no Administrator UAC prompt**, creates a Start Menu shortcut (plus optional Desktop shortcut and optional first-launch **Open Component & Driver Manager** checkbox), warns if Microsoft Visual C++ x64 Runtime is missing, and preserves your saved profiles on upgrades.
 
 ### Option B: Portable Zip Archive
 
@@ -101,9 +106,17 @@ PulsePad Studio releases are compiled transparently by GitHub Actions CI without
 
 ---
 
-## Optional WHQL Driver Setup (ViGEmBus & HidHide)
+## Optional WHQL Driver Setup & Built-In Component Manager
 
-PulsePad Studio itself runs without Administrator rights. Installing or removing the optional third-party kernel drivers below **requires Administrator privileges (UAC)**, and **HidHide requires a Windows reboot** before cloaking takes effect.
+PulsePad Studio itself runs without Administrator rights and makes **zero background network requests**. Open **Devices & System -> Components, Drivers & Updates** inside PulsePad Studio (or check **Open Component & Driver Manager on first launch** during Setup) to:
+
+- Inspect exact locally installed versions and live health for **PulsePad Studio** (`Installed` vs. `Portable`), **ViGEmBus**, **HidHide**, and **Microsoft Visual C++ x64 Runtime** offline from the Windows Registry.
+- Click **Check for Updates** on demand to check official GitHub Releases over HTTPS (`TLS 1.2+`, closed 6-host allowlist; zero telemetry).
+- **Install, Update, or Uninstall** optional WHQL drivers directly with mandatory confirmation dialogs, `FILE_SHARE_READ`-locked Authenticode verification (`Nefarius Software Solutions e.U.` / `Microsoft Corporation`), automatic temporary unplugging of active virtual gamepads during ViGEmBus maintenance, and a fail-closed HidHide pre-uninstall safety gate that uncloaks PulsePad's session devices first and refuses removal if HidHide is `Busy` or any third-party cloaked devices remain.
+
+> Installing or removing optional third-party kernel drivers (**ViGEmBus** / **HidHide**) **requires Administrator privileges (UAC)**, and **HidHide requires a Windows reboot** before cloaking takes effect.
+
+If you prefer installing drivers manually instead of using the in-app Component Manager:
 
 1. **ViGEmBus (Virtual Xbox 360 & USB DualShock 4 Output):**
    - Download the official WHQL-signed installer from [**nefarius/ViGEmBus `v1.22.0`**](https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0).
@@ -131,9 +144,9 @@ If a hard crash, Task Manager kill, or moved Portable folder ever leaves a contr
 
 ### Upgrading & Clean Uninstall
 
-- **Offline Updates:** PulsePad Studio is 100% offline with no background auto-updater. Exit PulsePad Studio cleanly before upgrading so active HidHide cloaks disarm cleanly, then run the newer Setup `.exe` (or replace the Portable folder contents). Your profiles in `%LOCALAPPDATA%\PulsePadStudio\profiles.json` are preserved.
-- **Uninstall PulsePad Studio:** Exit the app, then uninstall via **Windows Settings -> Apps -> Installed apps -> PulsePad Studio** (or delete the Portable folder). To remove all saved profiles and local state as well, delete `%LOCALAPPDATA%\PulsePadStudio`.
-- **Uninstall HidHide / ViGEmBus:** First ensure all controllers are unchecked in **HidHide Configuration Client**, then uninstall HidHide and/or ViGEmBus from **Windows Settings -> Apps** and reboot Windows.
+- **In-Place Self-Updates (Installed & Portable):** Open **Devices & System -> Components, Drivers & Updates** and click **Check for Updates**. When a newer official release is found, click **Update to vX.Y.Z** to download over HTTPS, verify its SHA-256 digest against `SHA256SUMS.txt`, flush profiles and uncloak HidHide cleanly, apply the update in place (silent per-user installer for Installed mode; ZIP-validated transactional backup/swap/rollback for Portable mode), and relaunch automatically. Your profiles in `%LOCALAPPDATA%\PulsePadStudio\profiles.json` are preserved.
+- **Uninstall PulsePad Studio:** Click **Uninstall App** inside **Devices & System -> Components, Drivers & Updates** (Installed mode), use **Windows Settings -> Apps -> Installed apps -> PulsePad Studio**, or delete the Portable folder. Saved profiles (`%LOCALAPPDATA%\PulsePadStudio`) and system drivers are preserved unless removed separately.
+- **Uninstall HidHide / ViGEmBus:** Use the **Uninstall** button inside **Devices & System -> Components, Drivers & Updates** (which runs automatic pre-uninstall HidHide uncloaking and blocks removal if any hidden devices remain) or uninstall from **Windows Settings -> Apps** after unchecking all devices in **HidHide Configuration Client**, then reboot Windows.
 
 ---
 
@@ -150,7 +163,7 @@ PulsePad Studio implements strictly **1:1 controller input translation and hardw
 - **8-Slot Resource-Bus Hub (`P1–P8`):** Scrollable `1..N` side-by-side cards across Controls, Audio & Haptics, Lighting, and Devices & System, with explicit OS bus tracking (`XInput X1–X4`, `Virtual DS4 DS1–DS8`, `NativeOnly`, uncapped `BT Audio 1..8` with per-pad link congestion detection, and 4 dynamic loopback Cemuhook DSU motion lanes).
 - **Wireless Audio & Tactile DSP:** Pure-Rust DualSense 48 kHz Opus CBR (`0x36`, verified `440.0 Hz`, `+26.3 dB` avg SNR, `100.0%` continuity, `0.85 ms` p50 write) and DualShock 4 32 kHz SBC (`0x17`) over Bluetooth, shared COM MTA WASAPI capture hub (Windows 11 Per-App Process Loopback or explicit device capture — zero VB-Cable), DC-blocked 48 kHz voice-coil bass haptics, and physics-calibrated ERM rumble for DS4/Xbox.
 - **Full Silicon Hardware Registers & Lightbar Engine:** All 11 DualSense adaptive trigger modes (including 10-zone resistance/vibration editors), unified lightbar effects (`Solid`, `Flash`, `Breathe`, `Rainbow`, `Battery Meter`, `Audio Reactive`) across DualSense & DS4, live game lightbar passthrough, silicon motor power reduction, voice-coil LPF, HD vs. Classic rumble, hardware mic preamp gain, and independent DS4 3.5 mm L/R headphone balance.
-- **Low-Overhead Desktop Engineering:** Wait-free ABI v4 snapshot (`3048 B`), toggleable Diagnostics drawer (`0%` UI cost when closed; measured `0.625%` foreground / `0.495%` minimized CPU with 2 live Bluetooth pads and `0.0 MB` minimized RAM drift), preemptive wait-free **E-STOP**, and 100% offline execution with zero telemetry.
+- **Low-Overhead Desktop Engineering:** Wait-free ABI v4 snapshot (`3048 B`), toggleable Diagnostics drawer (`0%` UI cost when closed; measured `0.625%` foreground / `0.495%` minimized CPU with 2 live Bluetooth pads and `0.0 MB` minimized RAM drift), preemptive wait-free **E-STOP**, built-in Component Package Manager & verified in-place self-updater, and offline-by-default execution with zero telemetry.
 
 ---
 
@@ -170,13 +183,13 @@ PulsePad Studio implements strictly **1:1 controller input translation and hardw
 # 1. Deterministic repository hygiene, PII & Rust/Dart SPDX license gate
 python scripts/check_repo_hygiene.py
 
-# 2. Rust static analysis, workspace unit tests (81 tests across 7 crates) & native Release binaries
+# 2. Rust static analysis, workspace unit tests (90 tests across 7 crates) & native Release binaries
 cd native
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --release --package pulsepad-ffi --package pulsepad-hil
 
-# 3. Flutter locked dependencies, static analysis, full test suite (25 tests) & Windows Release build
+# 3. Flutter locked dependencies, static analysis, full test suite (27 tests) & Windows Release build
 cd ..
 flutter pub get --enforce-lockfile
 dart analyze --fatal-warnings
@@ -197,10 +210,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package_windows_re
 ```powershell
 # If installed via Windows Installer:
 & "$env:LOCALAPPDATA\Programs\PulsePad Studio\pulsepad-hil.exe" probe
+& "$env:LOCALAPPDATA\Programs\PulsePad Studio\pulsepad-hil.exe" components
 & "$env:LOCALAPPDATA\Programs\PulsePad Studio\pulsepad-hil.exe" driver-probe
 
 # If using the Portable Zip (run from inside your extracted folder):
 .\pulsepad-hil.exe probe
+.\pulsepad-hil.exe components
 .\pulsepad-hil.exe driver-probe
 ```
 

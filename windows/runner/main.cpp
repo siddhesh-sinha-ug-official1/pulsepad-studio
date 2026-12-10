@@ -79,6 +79,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     ::DispatchMessage(&msg);
   }
 
+  // Explicitly tear down the window (triggering FlutterWindow::OnDestroy ->
+  // E-STOP + native engine shutdown + HidHide uncloak) BEFORE CoUninitialize()
+  // and BEFORE releasing the single-instance mutex (handles programmatic exitApplication()).
+  window.Destroy();
+
   if (SUCCEEDED(com_hr)) {
     ::CoUninitialize();
   }

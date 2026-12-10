@@ -7,6 +7,7 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:pulsepad_studio/data/ffi/pulsepad_abi.dart';
 import 'package:pulsepad_studio/data/services/native_rpc_worker.dart';
+import 'package:pulsepad_studio/domain/models/component_models.dart';
 import 'package:pulsepad_studio/domain/models/controller_models.dart';
 import 'package:pulsepad_studio/domain/models/profile_models.dart';
 
@@ -48,6 +49,16 @@ abstract interface class PulsePadBackend {
   });
   Future<ProfileStoreModel?> deleteProfile(String profileId);
   Future<bool> flushProfiles();
+
+  /// Lane 1 non-blocking Component Package Manager & Self-Updater RPCs (`< 5 ms` dispatch).
+  Future<ComponentInventoryModel> queryComponents();
+  Future<ComponentTaskStatusModel?> checkComponentUpdates();
+  Future<ComponentTaskStatusModel> queryComponentTaskStatus();
+  Future<ComponentTaskStatusModel?> installOrUpdateComponent(
+    ComponentId component,
+  );
+  Future<ComponentTaskStatusModel?> uninstallComponent(ComponentId component);
+  Future<ComponentTaskStatusModel?> cancelComponentTask();
 
   void dispose();
 }
@@ -528,6 +539,70 @@ class PulsePadNativeService implements PulsePadBackend {
   Future<bool> flushProfiles() async {
     final text = await _invokeControl({'op': 'profiles_flush'});
     return text != null;
+  }
+
+  @override
+  Future<ComponentInventoryModel> queryComponents() async {
+    final text = await _invokeControl({'op': 'components_query'});
+    if (text == null || text.isEmpty) return ComponentInventoryModel.empty;
+    return ComponentInventoryModel.fromJson(
+      jsonDecode(text) as Map<String, dynamic>,
+    );
+  }
+
+  @override
+  Future<ComponentTaskStatusModel?> checkComponentUpdates() async {
+    final text = await _invokeControl({'op': 'components_check_updates'});
+    if (text == null || text.isEmpty) return null;
+    return ComponentTaskStatusModel.fromJson(
+      jsonDecode(text) as Map<String, dynamic>,
+    );
+  }
+
+  @override
+  Future<ComponentTaskStatusModel> queryComponentTaskStatus() async {
+    final text = await _invokeControl({'op': 'components_task_status'});
+    if (text == null || text.isEmpty) return ComponentTaskStatusModel.idle;
+    return ComponentTaskStatusModel.fromJson(
+      jsonDecode(text) as Map<String, dynamic>,
+    );
+  }
+
+  @override
+  Future<ComponentTaskStatusModel?> installOrUpdateComponent(
+    ComponentId component,
+  ) async {
+    final text = await _invokeControl({
+      'op': 'components_install_or_update',
+      'component': component.wireName,
+    });
+    if (text == null || text.isEmpty) return null;
+    return ComponentTaskStatusModel.fromJson(
+      jsonDecode(text) as Map<String, dynamic>,
+    );
+  }
+
+  @override
+  Future<ComponentTaskStatusModel?> uninstallComponent(
+    ComponentId component,
+  ) async {
+    final text = await _invokeControl({
+      'op': 'components_uninstall',
+      'component': component.wireName,
+    });
+    if (text == null || text.isEmpty) return null;
+    return ComponentTaskStatusModel.fromJson(
+      jsonDecode(text) as Map<String, dynamic>,
+    );
+  }
+
+  @override
+  Future<ComponentTaskStatusModel?> cancelComponentTask() async {
+    final text = await _invokeControl({'op': 'components_cancel_task'});
+    if (text == null || text.isEmpty) return null;
+    return ComponentTaskStatusModel.fromJson(
+      jsonDecode(text) as Map<String, dynamic>,
+    );
   }
 
   @override

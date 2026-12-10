@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:pulsepad_studio/domain/models/component_models.dart';
 import 'package:pulsepad_studio/domain/models/controller_models.dart';
 import 'package:pulsepad_studio/domain/models/profile_models.dart';
 import 'package:pulsepad_studio/ui/theme/studio_theme.dart';
@@ -188,85 +189,8 @@ class DevicesSystemView extends StatelessWidget {
         ),
         const SizedBox(height: 16),
 
-        // 3. Game Compatibility & Anti-Cheat Safe Drivers (ViGEmBus + HidHide)
-        StudioCard(
-          title: 'PC Game Compatibility Drivers',
-          subtitle:
-              'WHQL Microsoft-signed drivers for wireless Xbox 360 / PS4 play with strictly 1:1 controls and zero macros.',
-          trailing: IconButton(
-            tooltip: 'Re-check ViGEmBus & HidHide driver status immediately',
-            icon: const Icon(Icons.refresh_rounded, size: 19),
-            onPressed: () => vm.refreshDriverEnv(),
-          ),
-          child: Column(
-            children: [
-              _driverRow(
-                context,
-                name: 'ViGEmBus Virtual Controller Driver',
-                description: env.vigemInstalled
-                    ? 'Active. Exposes wireless DualSense & DualShock 4 as Xbox 360 (X1-X4) or wired PlayStation 4 (DS1-DS8) pads with full rumble feedback.'
-                    : 'Not detected. Install the official WHQL-signed ViGEmBus driver to enable virtual Xbox 360 / PS4 controller emulation.',
-                badgeColor: env.vigemInstalled
-                    ? StudioColors.emerald
-                    : StudioColors.amber,
-                icon: env.vigemInstalled
-                    ? Icons.verified_rounded
-                    : Icons.warning_amber_rounded,
-                statusText: env.vigemInstalled ? 'Ready' : 'Not Installed',
-              ),
-              const SizedBox(height: 10),
-              _driverRow(
-                context,
-                name: 'HidHide Double-Input Shield',
-                description: !hh.installed
-                    ? 'Optional WHQL filter driver that hides physical Sony controllers from games when virtual emulation is active, preventing double inputs.'
-                    : hh.busy
-                    ? 'Installed, but another app (such as HidHide Configuration Client or DS4Windows) currently holds its exclusive Windows control handle. Close that app and click Refresh.'
-                    : !hh.selfWhitelisted
-                    ? 'Installed - click Allow PulsePad so games only see your clean virtual controller while PulsePad retains direct access.'
-                    : hh.active
-                    ? 'Active and crash-protected. Cloaked pads are automatically restored on clean exit or restart.'
-                    : 'Allow-listed and ready. Use the Hide toggle on any controller card above or in Controls to shield physical controllers.',
-                badgeColor: !hh.installed || hh.busy || !hh.selfWhitelisted
-                    ? StudioColors.amber
-                    : StudioColors.emerald,
-                icon: !hh.installed
-                    ? Icons.warning_amber_rounded
-                    : hh.busy
-                    ? Icons.lock_clock_rounded
-                    : Icons.verified_rounded,
-                statusText: !hh.installed
-                    ? 'Not Installed'
-                    : hh.busy
-                    ? 'Busy (In Use)'
-                    : !hh.selfWhitelisted
-                    ? 'Needs Allow-List'
-                    : hh.active
-                    ? 'Active & Shielding'
-                    : 'Ready',
-                action: !hh.installed
-                    ? null
-                    : hh.busy
-                    ? OutlinedButton.icon(
-                        onPressed: () => vm.refreshDriverEnv(),
-                        icon: const Icon(Icons.refresh_rounded, size: 15),
-                        label: const Text('Retry HidHide Handle'),
-                      )
-                    : !hh.selfWhitelisted
-                    ? FilledButton(
-                        onPressed: () => vm.whitelistSelfInHidHide(),
-                        child: const Text('Allow PulsePad'),
-                      )
-                    : OutlinedButton(
-                        onPressed: () => vm.setHidHideActive(!hh.active),
-                        child: Text(
-                          hh.active ? 'Pause Global Shield' : 'Enable Shield',
-                        ),
-                      ),
-              ),
-            ],
-          ),
-        ),
+        // 3. Offline-by-Default Component Package Manager & Verified Self-Updater
+        _buildComponentsCard(context, env, hh),
         const SizedBox(height: 16),
 
         // 4. Optional Companion Motion & Studio Integrations (Collapsed by default)
@@ -429,15 +353,468 @@ class DevicesSystemView extends StatelessWidget {
     );
   }
 
-  Widget _driverRow(
-    BuildContext context, {
-    required String name,
-    required String description,
-    required Color badgeColor,
-    required IconData icon,
-    required String statusText,
-    Widget? action,
-  }) {
+  Widget _buildComponentsCard(
+    BuildContext context,
+    DriverEnvModel env,
+    HidHideStatusModel hh,
+  ) {
+    final inv = vm.componentInventory;
+    final task = vm.componentTask;
+    final busy = task.isRunning;
+    final entries = inv.entries.isNotEmpty
+        ? inv.entries
+        : _fallbackEntries(env, hh, inv);
+
+    final checkedLabel = inv.lastCheckedUnixS == null
+        ? 'Not checked yet (offline)'
+        : _formatCheckedTime(inv.lastCheckedUnixS!);
+
+    return StudioCard(
+      title: 'Components, Drivers & Updates',
+      subtitle:
+          'Offline by default (zero background traffic) • ${inv.installMode.label} v${inv.appVersion} • Last checked: $checkedLabel',
+      trailing: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          IconButton(
+            tooltip: 'Re-scan local component & driver status (offline)',
+            icon: const Icon(Icons.refresh_rounded, size: 19),
+            onPressed: busy
+                ? null
+                : () {
+                    vm.refreshDriverEnv();
+                    vm.refreshComponents();
+                  },
+          ),
+          FilledButton.icon(
+            onPressed: busy ? null : vm.checkComponentUpdates,
+            icon: busy && task.action == 'check_updates'
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.system_update_alt_rounded, size: 16),
+            label: Text(
+              busy && task.action == 'check_updates'
+                  ? 'Checking...'
+                  : 'Check for Updates',
+            ),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (task.isRunning ||
+              (task.error != null && task.error!.isNotEmpty)) ...[
+            _buildTaskBanner(context, task),
+            const SizedBox(height: 12),
+          ],
+          for (var i = 0; i < entries.length; i++) ...[
+            _buildComponentRow(context, entries[i], env, hh, busy),
+            if (i < entries.length - 1) const SizedBox(height: 10),
+          ],
+        ],
+      ),
+    );
+  }
+
+  List<ComponentEntryModel> _fallbackEntries(
+    DriverEnvModel env,
+    HidHideStatusModel hh,
+    ComponentInventoryModel inv,
+  ) {
+    return [
+      ComponentEntryModel(
+        id: ComponentId.pulsepadStudio,
+        displayName: 'PulsePad Studio',
+        publisher: 'Siddhesh Sinha',
+        installed: true,
+        installMode: inv.installMode,
+        installedVersion: inv.appVersion,
+        updateStatus: ComponentUpdateStatus.unknown,
+        healthSummary:
+            'Running locally in ${inv.installMode.label} mode. Click Check for Updates to check official releases.',
+        requiresAdmin: false,
+        rebootMayBeRequired: false,
+        canInstallOrUpdate: true,
+        canUninstall: inv.installMode == ComponentInstallMode.installed,
+        releaseUrl:
+            'https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/releases',
+      ),
+      ComponentEntryModel(
+        id: ComponentId.vigembus,
+        displayName: 'ViGEmBus Virtual Controller Driver',
+        publisher: 'Nefarius Software Solutions e.U.',
+        installed: env.vigemInstalled,
+        installMode: env.vigemInstalled
+            ? ComponentInstallMode.systemDriver
+            : ComponentInstallMode.notInstalled,
+        updateStatus: env.vigemInstalled
+            ? ComponentUpdateStatus.unknown
+            : ComponentUpdateStatus.notInstalled,
+        healthSummary: env.vigemInstalled
+            ? 'Active. Exposes wireless DualSense & DualShock 4 as Xbox 360 (X1-X4) or wired PlayStation 4 (DS1-DS8) pads with full rumble feedback.'
+            : 'Not detected. Install the official WHQL-signed ViGEmBus driver to enable virtual Xbox 360 / PS4 controller emulation.',
+        requiresAdmin: true,
+        rebootMayBeRequired: false,
+        canInstallOrUpdate: true,
+        canUninstall: false,
+        releaseUrl: 'https://github.com/nefarius/ViGEmBus/releases',
+      ),
+      ComponentEntryModel(
+        id: ComponentId.hidhide,
+        displayName: 'HidHide Double-Input Shield',
+        publisher: 'Nefarius Software Solutions e.U.',
+        installed: hh.installed,
+        installMode: hh.installed
+            ? ComponentInstallMode.systemDriver
+            : ComponentInstallMode.notInstalled,
+        updateStatus: hh.installed
+            ? ComponentUpdateStatus.unknown
+            : ComponentUpdateStatus.notInstalled,
+        healthSummary: !hh.installed
+            ? 'Optional WHQL filter driver that hides physical Sony controllers from games when virtual emulation is active, preventing double inputs.'
+            : hh.busy
+            ? 'Installed, but another app (such as HidHide Configuration Client or DS4Windows) currently holds its exclusive Windows control handle. Close that app and click Refresh.'
+            : !hh.selfWhitelisted
+            ? 'Installed - click Allow PulsePad so games only see your clean virtual controller while PulsePad retains direct access.'
+            : hh.active
+            ? 'Active and crash-protected. Cloaked pads are automatically restored on clean exit or restart.'
+            : 'Allow-listed and ready. Use the Hide toggle on any controller card above or in Controls to shield physical controllers.',
+        requiresAdmin: true,
+        rebootMayBeRequired: true,
+        canInstallOrUpdate: true,
+        canUninstall: false,
+        releaseUrl: 'https://github.com/nefarius/HidHide/releases',
+      ),
+      const ComponentEntryModel(
+        id: ComponentId.vcredistX64,
+        displayName: 'Microsoft Visual C++ x64 Runtime',
+        publisher: 'Microsoft Corporation',
+        installed: true,
+        installMode: ComponentInstallMode.systemRuntime,
+        latestVersion: '14.x Latest (Microsoft)',
+        updateStatus: ComponentUpdateStatus.upToDate,
+        healthSummary:
+            'Shared Windows C++ x64 runtime. Repair/update available; uninstall is disabled for system safety.',
+        requiresAdmin: true,
+        rebootMayBeRequired: false,
+        canInstallOrUpdate: true,
+        canUninstall: false,
+        releaseUrl: 'https://aka.ms/vs/17/release/vc_redist.x64.exe',
+      ),
+    ];
+  }
+
+  Widget _buildTaskBanner(BuildContext context, ComponentTaskStatusModel task) {
+    final isErr =
+        task.state == ComponentTaskState.failed &&
+        task.error != null &&
+        task.error!.isNotEmpty;
+    final accent = isErr ? StudioColors.crimson : StudioColors.cyan;
+    final progress = task.progressFraction;
+    final bytesLabel =
+        task.phase == ComponentTaskPhase.downloading && task.bytesDone > 0
+        ? task.bytesTotal > 0
+              ? '${(task.bytesDone / (1024 * 1024)).toStringAsFixed(1)} / ${(task.bytesTotal / (1024 * 1024)).toStringAsFixed(1)} MB'
+              : '${(task.bytesDone / (1024 * 1024)).toStringAsFixed(1)} MB'
+        : null;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: accent.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isErr ? Icons.error_outline_rounded : Icons.sync_rounded,
+                size: 17,
+                color: accent,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isErr ? task.error! : task.message,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: StudioColors.textPrimary,
+                  ),
+                ),
+              ),
+              if (bytesLabel != null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  bytesLabel,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: StudioColors.cyan,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+              if (task.isRunning) ...[
+                const SizedBox(width: 10),
+                Tooltip(
+                  message: task.cancellable
+                      ? 'Cancel active check or download'
+                      : 'Cannot cancel while waiting for elevated installer or applying update',
+                  child: OutlinedButton(
+                    onPressed: task.cancellable ? vm.cancelComponentTask : null,
+                    child: const Text('Cancel'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          if (task.isRunning) ...[
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 5,
+                backgroundColor: StudioColors.surfaceInput,
+                color: StudioColors.cyan,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildComponentRow(
+    BuildContext context,
+    ComponentEntryModel entry,
+    DriverEnvModel env,
+    HidHideStatusModel hh,
+    bool busy,
+  ) {
+    final isHidHide = entry.id == ComponentId.hidhide;
+    final isVigem = entry.id == ComponentId.vigembus;
+    final isApp = entry.id == ComponentId.pulsepadStudio;
+    final isVc = entry.id == ComponentId.vcredistX64;
+
+    // Preserve exact live operational health text & badges for HidHide and ViGEmBus
+    String statusText;
+    Color badgeColor;
+    IconData icon;
+    String description = entry.healthSummary;
+
+    if (isHidHide) {
+      if (!hh.installed && !entry.installed) {
+        statusText = 'Not Installed';
+        badgeColor = StudioColors.amber;
+        icon = Icons.warning_amber_rounded;
+      } else if (hh.busy) {
+        statusText = 'Busy (In Use)';
+        badgeColor = StudioColors.amber;
+        icon = Icons.lock_clock_rounded;
+        description =
+            'Installed, but another app (such as HidHide Configuration Client or DS4Windows) currently holds its exclusive Windows control handle. Close that app and click Refresh.';
+      } else if (hh.installed && !hh.selfWhitelisted) {
+        statusText = 'Needs Allow-List';
+        badgeColor = StudioColors.amber;
+        icon = Icons.verified_rounded;
+        description =
+            'Installed - click Allow PulsePad so games only see your clean virtual controller while PulsePad retains direct access.';
+      } else if (entry.updateStatus == ComponentUpdateStatus.updateAvailable) {
+        statusText = 'Update Available';
+        badgeColor = StudioColors.cyan;
+        icon = Icons.system_update_alt_rounded;
+      } else if (hh.active) {
+        statusText = 'Active & Shielding';
+        badgeColor = StudioColors.emerald;
+        icon = Icons.verified_rounded;
+      } else {
+        statusText = 'Ready';
+        badgeColor = StudioColors.emerald;
+        icon = Icons.verified_rounded;
+      }
+    } else if (isVigem) {
+      if (!env.vigemInstalled && !entry.installed) {
+        statusText = 'Not Installed';
+        badgeColor = StudioColors.amber;
+        icon = Icons.warning_amber_rounded;
+      } else if (entry.updateStatus == ComponentUpdateStatus.updateAvailable) {
+        statusText = 'Update Available';
+        badgeColor = StudioColors.cyan;
+        icon = Icons.system_update_alt_rounded;
+      } else if (env.vigemInstalled) {
+        statusText = entry.updateStatus == ComponentUpdateStatus.upToDate
+            ? 'Up to Date'
+            : 'Ready';
+        badgeColor = StudioColors.emerald;
+        icon = Icons.verified_rounded;
+      } else {
+        statusText = 'Reboot Needed';
+        badgeColor = StudioColors.amber;
+        icon = Icons.restart_alt_rounded;
+      }
+    } else {
+      switch (entry.updateStatus) {
+        case ComponentUpdateStatus.updateAvailable:
+          statusText = 'Update Available';
+          badgeColor = StudioColors.cyan;
+          icon = Icons.system_update_alt_rounded;
+        case ComponentUpdateStatus.upToDate:
+          statusText = 'Up to Date';
+          badgeColor = StudioColors.emerald;
+          icon = Icons.verified_rounded;
+        case ComponentUpdateStatus.notInstalled:
+          statusText = 'Not Installed';
+          badgeColor = StudioColors.amber;
+          icon = Icons.warning_amber_rounded;
+        case ComponentUpdateStatus.checkFailed:
+          statusText = 'Check Failed';
+          badgeColor = StudioColors.amber;
+          icon = Icons.cloud_off_rounded;
+        case ComponentUpdateStatus.unknown:
+          statusText = entry.installed ? entry.installMode.label : 'Not Checked';
+          badgeColor = entry.installed
+              ? StudioColors.emerald
+              : StudioColors.textSecondary;
+          icon = entry.installed
+              ? Icons.verified_rounded
+              : Icons.info_outline_rounded;
+      }
+    }
+
+    final versionMeta = <String>[
+      if (entry.installedVersion != null) 'Installed v${entry.installedVersion}',
+      if (entry.latestVersion != null && !isVc) 'Latest v${entry.latestVersion}',
+      if (entry.publisher.isNotEmpty) entry.publisher,
+    ].join(' • ');
+
+    final actions = <Widget>[];
+
+    // Preserve live HidHide operational controls directly on the HidHide card
+    if (isHidHide && hh.installed) {
+      if (hh.busy) {
+        actions.add(
+          OutlinedButton.icon(
+            onPressed: busy ? null : () => vm.refreshDriverEnv(),
+            icon: const Icon(Icons.refresh_rounded, size: 15),
+            label: const Text('Retry HidHide Handle'),
+          ),
+        );
+      } else if (!hh.selfWhitelisted) {
+        actions.add(
+          FilledButton(
+            onPressed: busy ? null : () => vm.whitelistSelfInHidHide(),
+            child: const Text('Allow PulsePad'),
+          ),
+        );
+      } else {
+        actions.add(
+          OutlinedButton(
+            onPressed: busy ? null : () => vm.setHidHideActive(!hh.active),
+            child: Text(hh.active ? 'Pause Global Shield' : 'Enable Shield'),
+          ),
+        );
+      }
+    }
+
+    // Install / Update primary button
+    if (isApp) {
+      if (entry.updateStatus == ComponentUpdateStatus.updateAvailable) {
+        actions.add(
+          FilledButton.icon(
+            onPressed: busy
+                ? null
+                : () => _confirmAndRunComponentAction(
+                    context,
+                    entry: entry,
+                    uninstall: false,
+                  ),
+            icon: const Icon(Icons.download_rounded, size: 15),
+            label: Text(
+              entry.latestVersion != null
+                  ? 'Update to v${entry.latestVersion}'
+                  : 'Update App',
+            ),
+          ),
+        );
+      }
+    } else if (isVc) {
+      actions.add(
+        OutlinedButton.icon(
+          onPressed: busy
+              ? null
+              : () => _confirmAndRunComponentAction(
+                  context,
+                  entry: entry,
+                  uninstall: false,
+                ),
+          icon: const Icon(Icons.build_circle_outlined, size: 15),
+          label: Text(entry.installed ? 'Repair / Update' : 'Install'),
+        ),
+      );
+    } else if (!entry.installed) {
+      actions.add(
+        FilledButton.icon(
+          onPressed: busy
+              ? null
+              : () => _confirmAndRunComponentAction(
+                  context,
+                  entry: entry,
+                  uninstall: false,
+                ),
+          icon: const Icon(Icons.download_rounded, size: 15),
+          label: const Text('Install'),
+        ),
+      );
+    } else if (entry.updateStatus == ComponentUpdateStatus.updateAvailable) {
+      actions.add(
+        FilledButton.icon(
+          onPressed: busy
+              ? null
+              : () => _confirmAndRunComponentAction(
+                  context,
+                  entry: entry,
+                  uninstall: false,
+                ),
+          icon: const Icon(Icons.system_update_alt_rounded, size: 15),
+          label: Text(
+            entry.latestVersion != null
+                ? 'Update to v${entry.latestVersion}'
+                : 'Update',
+          ),
+        ),
+      );
+    }
+
+    // Uninstall button (enabled for Installed PulsePad, ViGEmBus with MSI GUID, HidHide with MSI GUID)
+    if (entry.canUninstall) {
+      actions.add(
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: StudioColors.crimson,
+            side: BorderSide(
+              color: StudioColors.crimson.withValues(alpha: 0.45),
+            ),
+          ),
+          onPressed: busy
+              ? null
+              : () => _confirmAndRunComponentAction(
+                  context,
+                  entry: entry,
+                  uninstall: true,
+                ),
+          icon: const Icon(Icons.delete_outline_rounded, size: 15),
+          label: Text(isApp ? 'Uninstall App' : 'Uninstall'),
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.all(13),
       decoration: BoxDecoration(
@@ -449,19 +826,45 @@ class DevicesSystemView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, color: badgeColor),
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(icon, color: badgeColor),
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(name, style: Theme.of(context).textTheme.titleSmall),
-                    const SizedBox(height: 2),
+                    Text(
+                      entry.displayName,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    if (versionMeta.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        versionMeta,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: StudioColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
                     Text(
                       description,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    if (entry.checkError != null &&
+                        entry.checkError!.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Last check error: ${entry.checkError}',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: StudioColors.amber,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -469,12 +872,147 @@ class DevicesSystemView extends StatelessWidget {
               StatusBadge(label: statusText, color: badgeColor),
             ],
           ),
-          if (action != null) ...[
+          if (actions.isNotEmpty) ...[
             const SizedBox(height: 10),
-            Align(alignment: Alignment.centerRight, child: action),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.end,
+                children: actions,
+              ),
+            ),
           ],
         ],
       ),
     );
+  }
+
+  Future<void> _confirmAndRunComponentAction(
+    BuildContext context, {
+    required ComponentEntryModel entry,
+    required bool uninstall,
+  }) async {
+    final verb = uninstall
+        ? 'Uninstall'
+        : entry.id == ComponentId.vcredistX64 && entry.installed
+        ? 'Repair / Update'
+        : entry.installed
+        ? 'Update'
+        : 'Install';
+
+    final bullets = <String>[];
+    if (entry.id == ComponentId.pulsepadStudio && !uninstall) {
+      bullets.addAll([
+        'Downloads the official release over HTTPS and verifies its SHA-256 checksum against SHA256SUMS.txt before applying.',
+        'Flushes saved profiles and uncloaks active HidHide session devices cleanly, then closes and relaunches PulsePad Studio automatically.',
+        'Your profiles in %LOCALAPPDATA%\\PulsePadStudio\\profiles.json are preserved.',
+        'License notice: PulsePad Studio remains governed by the bundled LICENSE (All Rights Reserved — No License Granted).',
+      ]);
+    } else if (entry.id == ComponentId.pulsepadStudio && uninstall) {
+      bullets.addAll([
+        'Flushes profiles, uncloaks any HidHide session devices, closes PulsePad Studio, and opens the Windows uninstaller.',
+        'Your saved profiles (%LOCALAPPDATA%\\PulsePadStudio\\profiles.json) and any system drivers (ViGEmBus / HidHide) are kept unless you remove them separately.',
+      ]);
+    } else if (entry.id == ComponentId.hidhide && uninstall) {
+      bullets.addAll([
+        'Requires Windows Administrator approval (UAC) and a Windows reboot afterward.',
+        'Safety gate: PulsePad will uncloak its session devices first and will REFUSE to uninstall if HidHide is Busy or if any third-party cloaked devices remain.',
+      ]);
+    } else if (entry.id == ComponentId.hidhide && !uninstall) {
+      bullets.addAll([
+        'Downloads official WHQL HidHide over HTTPS and verifies its Authenticode certificate (Nefarius Software Solutions e.U.) before running.',
+        'Requires Windows Administrator approval (UAC) and a Windows reboot to activate the HID filter driver.',
+        'Strictly 1:1 controls — HidHide only shields physical Sony controllers to prevent double inputs.',
+      ]);
+    } else if (entry.id == ComponentId.vigembus && uninstall) {
+      bullets.addAll([
+        'Requires Windows Administrator approval (UAC).',
+        'Active virtual Xbox 360 / DualShock 4 controllers will be unplugged cleanly before removal. Native Passthrough remains available without ViGEmBus.',
+      ]);
+    } else if (entry.id == ComponentId.vigembus && !uninstall) {
+      bullets.addAll([
+        'Downloads official WHQL ViGEmBus over HTTPS and verifies its Authenticode certificate (Nefarius Software Solutions e.U.) before running.',
+        'Requires Windows Administrator approval (UAC). Active virtual pads will pause briefly during setup.',
+        'Strictly 1:1 controls — zero macros, zero rapid-fire, zero anti-recoil.',
+      ]);
+    } else {
+      bullets.addAll([
+        'Downloads the official Microsoft Visual C++ x64 Runtime over HTTPS and verifies its Authenticode certificate (Microsoft Corporation).',
+        'Requires Windows Administrator approval (UAC). Runs non-destructively with /norestart.',
+      ]);
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('$verb ${entry.displayName}?'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final b in bullets) ...[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 5),
+                      child: Icon(
+                        Icons.circle,
+                        size: 6,
+                        color: StudioColors.cyan,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        b,
+                        style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: StudioColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: uninstall
+                ? FilledButton.styleFrom(
+                    backgroundColor: StudioColors.crimson,
+                    foregroundColor: Colors.white,
+                  )
+                : null,
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text('Continue to $verb'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+    if (uninstall) {
+      await vm.uninstallComponent(entry.id);
+    } else {
+      await vm.installOrUpdateComponent(entry.id);
+    }
+  }
+
+  String _formatCheckedTime(int unixSeconds) {
+    final dt = DateTime.fromMillisecondsSinceEpoch(unixSeconds * 1000);
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '$hh:$mm';
   }
 }

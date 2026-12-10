@@ -13,7 +13,7 @@ body:
     attributes:
       label: PulsePad Studio Version & Install Method
       description: Release version and whether you used Setup.exe, Portable Zip, or built from source.
-      placeholder: "v2.2.0 — Windows Installer (Setup.exe)"
+      placeholder: "v2.3.0 — Windows Installer (Setup.exe)"
     validations:
       required: true
 
@@ -62,7 +62,7 @@ body:
     attributes:
       label: Sanitized Diagnostic Output (Optional but Helpful)
       description: |
-        Run from PowerShell (Installer: `& "$env:LOCALAPPDATA\Programs\PulsePad Studio\pulsepad-hil.exe" probe` and `driver-probe`; Portable: `.\pulsepad-hil.exe probe` and `driver-probe`). Remember to redact your username and Bluetooth MAC addresses!
+        Run from PowerShell (Installer: `& "$env:LOCALAPPDATA\Programs\PulsePad Studio\pulsepad-hil.exe" probe`, `components`, and `driver-probe`; Portable: `.\pulsepad-hil.exe probe`, `components`, and `driver-probe`). Remember to redact your username and Bluetooth MAC addresses!
       render: text
     validations:
       required: false

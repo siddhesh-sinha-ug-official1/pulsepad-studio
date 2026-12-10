@@ -302,6 +302,7 @@ fn atomic_write_journal(path: &Path, journal: &HidHideSessionJournal) -> Result<
 pub struct HidHideManager {
     journal_path: PathBuf,
     shutting_down: bool,
+    maintenance_hold: bool,
     owner_lock: Option<OwnedHandle>,
     owner_lock_path: PathBuf,
     session_cloaked: Vec<String>,
@@ -321,6 +322,7 @@ impl HidHideManager {
         Self {
             journal_path,
             shutting_down: false,
+            maintenance_hold: false,
             owner_lock: None,
             owner_lock_path,
             session_cloaked: Vec::new(),
@@ -482,9 +484,20 @@ impl HidHideManager {
         Ok(st)
     }
 
+    pub fn set_maintenance_hold(&mut self, active: bool) {
+        self.maintenance_hold = active;
+    }
+
+    pub fn is_maintenance_hold(&self) -> bool {
+        self.maintenance_hold
+    }
+
     pub fn set_active(&mut self, active: bool) -> Result<HidHideStatus, String> {
         if self.shutting_down && active {
             return Err("HidHide manager is shutting down".into());
+        }
+        if self.maintenance_hold && active {
+            return Err("HidHide driver maintenance is currently in progress".into());
         }
         let st = set_active(active)?;
         self.cached_status = st.clone();
@@ -504,6 +517,9 @@ impl HidHideManager {
         }
         if self.shutting_down && cloaked {
             return Err("HidHide manager is shutting down".into());
+        }
+        if self.maintenance_hold && cloaked {
+            return Err("HidHide driver maintenance is currently in progress".into());
         }
 
         if cloaked {
@@ -684,51 +700,101 @@ impl HidHideManager {
         }
     }
 
-    /// Latch shutdown mode and unconditionally uncloak every device cloaked during this session.
-    /// Never removes an unowned journal file (preserving peer or transiently unrecovered stale journals).
-    pub fn shutdown_uncloak_all(&mut self) {
-        self.shutting_down = true;
+    /// Non-latching session uncloak used before HidHide maintenance, upgrades, uninstalls, or
+    /// app-update handoffs while the process remains alive. Unlike `shutdown_uncloak_all()`,
+    /// this does NOT latch `self.shutting_down = true` and refreshes `cached_status`.
+    pub fn uncloak_session_all(&mut self) -> HidHideStatus {
         if self.session_cloaked.is_empty() {
             if self.owner_lock.is_some() {
                 let _ = fs::remove_file(&self.journal_path);
                 self.release_owner_lock();
             }
-            return;
+            return self.refresh_status();
         }
 
+        let self_nt = current_exe_nt_path().unwrap_or_default();
         let mut can_remove_journal = false;
-        match open_hidhide_with_retry() {
+        let next_status = match open_hidhide_with_retry() {
             Ok(h) => {
-                if let Ok(mut list) = ioctl_get_multi_sz(h.0, IOCTL_GET_BLACKLIST) {
-                    let before = list.len();
-                    list.retain(|id| {
-                        !self
-                            .session_cloaked
-                            .iter()
-                            .any(|s| s.eq_ignore_ascii_case(id))
-                    });
-                    let mut set_ok = true;
-                    if list.len() != before {
-                        set_ok = ioctl_set_multi_sz(h.0, IOCTL_SET_BLACKLIST, &list).is_ok();
+                let mut ioctl_err: Option<String> = None;
+                match ioctl_get_multi_sz(h.0, IOCTL_GET_BLACKLIST) {
+                    Ok(mut list) => {
+                        let before = list.len();
+                        list.retain(|id| {
+                            !self
+                                .session_cloaked
+                                .iter()
+                                .any(|s| s.eq_ignore_ascii_case(id))
+                        });
+                        let mut set_ok = true;
+                        if list.len() != before
+                            && let Err(e) = ioctl_set_multi_sz(h.0, IOCTL_SET_BLACKLIST, &list)
+                        {
+                            set_ok = false;
+                            ioctl_err = Some(e);
+                        }
+                        if set_ok && !self.prior_active_state && list.is_empty() {
+                            let _ = ioctl_set_bool(h.0, IOCTL_SET_ACTIVE, false);
+                        }
+                        can_remove_journal = set_ok;
                     }
-                    if set_ok && !self.prior_active_state && list.is_empty() {
-                        let _ = ioctl_set_bool(h.0, IOCTL_SET_ACTIVE, false);
+                    Err(e) => {
+                        ioctl_err = Some(e);
                     }
-                    can_remove_journal = set_ok;
                 }
+                let mut st = query_status_on_handle(h.0, self_nt);
+                if st.last_error.is_none() && ioctl_err.is_some() {
+                    st.last_error = ioctl_err;
+                }
+                st
             }
             Err(HidHideOpenError::NotInstalled) => {
                 can_remove_journal = true;
+                HidHideStatus {
+                    installed: false,
+                    self_nt_path: self_nt,
+                    ..Default::default()
+                }
             }
-            Err(HidHideOpenError::Busy(_) | HidHideOpenError::Failed(_)) => {
-                // Keep journal on disk so next startup's recover_stale_session can uncloak cleanly.
+            Err(HidHideOpenError::Busy(msg)) => {
+                // Keep journal & session_cloaked intact so retry/recovery can still uncloak cleanly.
                 can_remove_journal = false;
+                HidHideStatus {
+                    installed: true,
+                    busy: true,
+                    self_nt_path: self_nt,
+                    last_error: Some(msg),
+                    ..Default::default()
+                }
             }
-        }
-        self.session_cloaked.clear();
+            Err(HidHideOpenError::Failed(msg)) => {
+                can_remove_journal = false;
+                HidHideStatus {
+                    installed: false,
+                    self_nt_path: self_nt,
+                    last_error: Some(msg),
+                    ..Default::default()
+                }
+            }
+        };
+
         if can_remove_journal {
+            self.session_cloaked.clear();
             let _ = fs::remove_file(&self.journal_path);
+            self.release_owner_lock();
         }
+        self.cached_status = next_status.clone();
+        next_status
+    }
+
+    /// Latch shutdown mode and unconditionally uncloak every device cloaked during this session.
+    /// Never removes an unowned journal file (preserving peer or transiently unrecovered stale journals).
+    pub fn shutdown_uncloak_all(&mut self) {
+        self.shutting_down = true;
+        let _ = self.uncloak_session_all();
+        // On final process shutdown, clear in-memory list and release the owner lockfile even if
+        // HidHide was transiently Busy (leaving the crash journal on disk for next startup recovery).
+        self.session_cloaked.clear();
         self.release_owner_lock();
     }
 
@@ -877,10 +943,25 @@ pub fn dos_path_to_nt_path(dos_path: &str) -> Result<String, String> {
 }
 
 fn query_status_on_handle(handle: HANDLE, self_nt_path: String) -> HidHideStatus {
-    let active = ioctl_get_bool(handle, IOCTL_GET_ACTIVE).unwrap_or(false);
+    let mut last_error: Option<String> = None;
+    let active = match ioctl_get_bool(handle, IOCTL_GET_ACTIVE) {
+        Ok(v) => v,
+        Err(e) => {
+            last_error = Some(e);
+            false
+        }
+    };
     let inverse = ioctl_get_bool(handle, IOCTL_GET_WL_INVERSE).unwrap_or(false);
     let whitelist = ioctl_get_multi_sz(handle, IOCTL_GET_WHITELIST).unwrap_or_default();
-    let blacklist = ioctl_get_multi_sz(handle, IOCTL_GET_BLACKLIST).unwrap_or_default();
+    let blacklist = match ioctl_get_multi_sz(handle, IOCTL_GET_BLACKLIST) {
+        Ok(v) => v,
+        Err(e) => {
+            if last_error.is_none() {
+                last_error = Some(e);
+            }
+            Vec::new()
+        }
+    };
 
     let in_list = !self_nt_path.is_empty()
         && whitelist
@@ -898,7 +979,7 @@ fn query_status_on_handle(handle: HANDLE, self_nt_path: String) -> HidHideStatus
         self_whitelisted,
         self_nt_path,
         cloaked_devices: blacklist,
-        last_error: None,
+        last_error,
     }
 }
 

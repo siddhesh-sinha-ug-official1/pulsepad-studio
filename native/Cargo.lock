@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "pulsepad-codecs"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "bt-classic-sbc",
  "rusty-opus",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "pulsepad-core"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -157,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "pulsepad-dsp"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "pulsepad-core",
  "zeroize",
@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "pulsepad-ffi"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "parking_lot",
  "pulsepad-core",
@@ -177,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "pulsepad-hil"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "parking_lot",
  "pulsepad-codecs",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "pulsepad-protocol"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "crc32fast",
  "pulsepad-core",
@@ -199,7 +199,7 @@ dependencies = [
 
 [[package]]
 name = "pulsepad-win"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "crc32fast",
  "crossbeam-channel",

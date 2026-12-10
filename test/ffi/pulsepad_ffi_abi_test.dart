@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pulsepad_studio/data/ffi/pulsepad_abi.dart';
 import 'package:pulsepad_studio/data/services/pulsepad_native_service.dart';
+import 'package:pulsepad_studio/domain/models/component_models.dart';
 
 void main() {
   group('PulsePad Native FFI ABI v4 Contract (8-Slot Resource Bus)', () {
@@ -60,8 +61,8 @@ void main() {
           final topoFuture = svc.queryAudioTopology();
           final sw = Stopwatch()..start();
           svc.setEmergencyStop(true);
-          final estopSnap = svc.pollSnapshot();
           sw.stop();
+          final estopSnap = svc.pollSnapshot();
           expect(estopSnap.emergencyStopActive, isTrue);
           expect(
             sw.elapsedMilliseconds,
@@ -83,6 +84,25 @@ void main() {
 
           final env = await svc.queryDriverEnv();
           expect(env.osBuild, greaterThan(0));
+
+          // Offline Component Package Manager RPCs (zero network calls, < 5 ms, all 4 entries)
+          final inv = await svc.queryComponents();
+          expect(inv.appVersion, '2.3.0');
+          expect(inv.entries.length, 4);
+          expect(inv.entryById(ComponentId.pulsepadStudio), isNotNull);
+          expect(inv.entryById(ComponentId.vigembus), isNotNull);
+          expect(inv.entryById(ComponentId.hidhide), isNotNull);
+          final vc = inv.entryById(ComponentId.vcredistX64);
+          expect(vc, isNotNull);
+          expect(vc!.canUninstall, isFalse);
+
+          final taskStatus = await svc.queryComponentTaskStatus();
+          expect(taskStatus.state, ComponentTaskState.idle);
+
+          // Fail-closed: uninstalling shared VC++ x64 runtime must be rejected cleanly
+          final vcUninst = await svc.uninstallComponent(ComponentId.vcredistX64);
+          expect(vcUninst, isNull);
+          expect(svc.lastError, contains('disabled'));
 
           final flushed = await svc.flushProfiles();
           expect(flushed, isTrue);

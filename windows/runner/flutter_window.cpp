@@ -134,7 +134,9 @@ LRESULT CALLBACK FlutterViewA11yShieldProc(HWND hwnd, UINT msg, WPARAM wparam,
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
-FlutterWindow::~FlutterWindow() {}
+FlutterWindow::~FlutterWindow() {
+  Destroy();
+}
 
 // static
 UINT FlutterWindow::GetSingleInstanceShowMessage() noexcept {

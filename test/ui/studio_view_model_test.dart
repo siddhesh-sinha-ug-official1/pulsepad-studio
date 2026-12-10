@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pulsepad_studio/data/services/pulsepad_native_service.dart';
+import 'package:pulsepad_studio/domain/models/component_models.dart';
 import 'package:pulsepad_studio/domain/models/controller_models.dart';
 import 'package:pulsepad_studio/domain/models/profile_models.dart';
 import 'package:pulsepad_studio/ui/view_models/studio_view_model.dart';
@@ -12,6 +13,14 @@ class _RecordingBackend implements PulsePadBackend {
   final List<Map<String, dynamic>> dispatched = [];
   int flushCalls = 0;
   int driverEnvQueries = 0;
+  int componentQueries = 0;
+  int checkUpdatesCalls = 0;
+  final List<ComponentId> installedComponents = [];
+  final List<ComponentId> uninstalledComponents = [];
+  int cancelComponentCalls = 0;
+  ComponentInventoryModel componentInventory = ComponentInventoryModel.empty;
+  ComponentTaskStatusModel nextTaskStatus = ComponentTaskStatusModel.idle;
+  final List<ComponentTaskStatusModel> polledTaskStatuses = [];
   bool failAssignSlot = false;
   ProfileStoreModel store = ProfileStoreModel.fallback();
   EngineSnapshot nextSnap = EngineSnapshot.empty;
@@ -171,6 +180,52 @@ class _RecordingBackend implements PulsePadBackend {
   Future<bool> flushProfiles() async {
     flushCalls++;
     return true;
+  }
+
+  @override
+  Future<ComponentInventoryModel> queryComponents() async {
+    componentQueries++;
+    return componentInventory;
+  }
+
+  @override
+  Future<ComponentTaskStatusModel?> checkComponentUpdates() async {
+    checkUpdatesCalls++;
+    return nextTaskStatus;
+  }
+
+  @override
+  Future<ComponentTaskStatusModel> queryComponentTaskStatus() async {
+    if (polledTaskStatuses.isNotEmpty) {
+      return polledTaskStatuses.removeAt(0);
+    }
+    return nextTaskStatus;
+  }
+
+  @override
+  Future<ComponentTaskStatusModel?> installOrUpdateComponent(
+    ComponentId component,
+  ) async {
+    installedComponents.add(component);
+    return nextTaskStatus;
+  }
+
+  @override
+  Future<ComponentTaskStatusModel?> uninstallComponent(
+    ComponentId component,
+  ) async {
+    uninstalledComponents.add(component);
+    return nextTaskStatus;
+  }
+
+  @override
+  Future<ComponentTaskStatusModel?> cancelComponentTask() async {
+    cancelComponentCalls++;
+    return const ComponentTaskStatusModel(
+      state: ComponentTaskState.cancelled,
+      phase: ComponentTaskPhase.complete,
+      message: 'Operation cancelled.',
+    );
   }
 
   @override
@@ -511,6 +566,71 @@ void main() {
         vm.telemetry.pollNow();
         expect(vm.sessionTargetPidForSlot(0), 0);
         expect(vm.testRumbleForSlot(0), (0, 0));
+      },
+    );
+
+    test(
+      'Component manager polls active task, surfaces reboot banner, and flushes profiles before clean exit handoff',
+      () async {
+        final backend = _RecordingBackend();
+        var exitCalls = 0;
+        final vm = StudioViewModel(
+          backend,
+          startPolling: false,
+          exitApp: () async {
+            exitCalls++;
+          },
+        );
+        addTearDown(vm.dispose);
+
+        // 1) Driver install completes with rebootRecommended -> persistent reboot banner
+        backend.nextTaskStatus = const ComponentTaskStatusModel(
+          state: ComponentTaskState.running,
+          phase: ComponentTaskPhase.downloading,
+          component: ComponentId.hidhide,
+          action: 'install_or_update',
+          message: 'Downloading HidHide...',
+          bytesDone: 1024,
+          bytesTotal: 2048,
+          cancellable: true,
+        );
+        backend.polledTaskStatuses.add(
+          const ComponentTaskStatusModel(
+            state: ComponentTaskState.succeeded,
+            phase: ComponentTaskPhase.complete,
+            component: ComponentId.hidhide,
+            action: 'install_or_update',
+            message: 'HidHide install completed. Reboot Windows.',
+            rebootRecommended: true,
+          ),
+        );
+
+        await vm.installOrUpdateComponent(ComponentId.hidhide);
+        expect(vm.componentTask.isRunning, isTrue);
+        expect(backend.installedComponents, [ComponentId.hidhide]);
+
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        expect(vm.componentTask.state, ComponentTaskState.succeeded);
+        expect(vm.rebootRecommendedBanner, isTrue);
+        expect(exitCalls, 0);
+
+        vm.dismissRebootBanner();
+        expect(vm.rebootRecommendedBanner, isFalse);
+
+        // 2) Self-update handoff sets requiresAppExit -> flushes profiles + invokes injectable exitApp!
+        final flushesBefore = backend.flushCalls;
+        backend.nextTaskStatus = const ComponentTaskStatusModel(
+          state: ComponentTaskState.succeeded,
+          phase: ComponentTaskPhase.complete,
+          component: ComponentId.pulsepadStudio,
+          action: 'install_or_update',
+          message: 'Update verified. Closing to install...',
+          requiresAppExit: true,
+        );
+        await vm.installOrUpdateComponent(ComponentId.pulsepadStudio);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(backend.flushCalls, greaterThan(flushesBefore));
+        expect(exitCalls, 1);
       },
     );
   });

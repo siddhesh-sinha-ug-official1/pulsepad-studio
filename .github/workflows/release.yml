@@ -146,6 +146,10 @@ jobs:
 
           $p = Start-Process -FilePath $setupExe -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=`"$installDir`"") -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "Silent installer failed with exit code $($p.ExitCode)" }
+          Start-Sleep -Milliseconds 700
+          if (Get-Process -Name 'pulsepad_studio' -ErrorAction SilentlyContinue) {
+            throw "Silent installer (/VERYSILENT without /LAUNCHAFTER=1) unexpectedly launched pulsepad_studio.exe!"
+          }
 
           foreach ($rel in @('pulsepad_studio.exe', 'pulsepad_engine.dll', 'pulsepad-hil.exe', 'flutter_windows.dll', 'data\icudtl.dat', 'data\app.so', 'data\flutter_assets\assets\icon\pulsepad_icon.png', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.txt', 'unins000.exe')) {
             if (-not (Test-Path (Join-Path $installDir $rel))) {
@@ -154,6 +158,8 @@ jobs:
           }
           & (Join-Path $installDir 'pulsepad-hil.exe') probe | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Installed pulsepad-hil.exe probe failed ($LASTEXITCODE)" }
+          & (Join-Path $installDir 'pulsepad-hil.exe') components | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Installed pulsepad-hil.exe components failed ($LASTEXITCODE)" }
 
           $u = Start-Process -FilePath (Join-Path $installDir 'unins000.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
           if ($u.ExitCode -ne 0) { throw "Silent uninstaller failed with exit code $($u.ExitCode)" }
@@ -199,7 +205,7 @@ jobs:
           $notes = @'
           ## PulsePad Studio __TAG__ (Windows 10/11 x64)
 
-          100% offline, low-latency Windows x64 multi-controller hub (Flutter + Rust) for **Sony DualSense / DualSense Edge**, **DualShock 4**, and **Xbox** controllers (up to 8 simultaneous pads).
+          Offline-by-default (zero telemetry, zero background network traffic), low-latency Windows x64 multi-controller hub (Flutter + Rust) for **Sony DualSense / DualSense Edge**, **DualShock 4**, and **Xbox** controllers (up to 8 simultaneous pads), now featuring an on-demand **Component Package Manager & Verified In-Place Self-Updater**.
 
           ### Downloads
           - **Windows Installer (`PulsePad-Studio-Windows-x64-Setup.exe`)** — Per-user install (no Admin UAC prompt required), Start Menu & optional Desktop shortcut, preserves `%LOCALAPPDATA%\PulsePadStudio\profiles.json` on upgrades.
@@ -219,7 +225,7 @@ jobs:
           ### First-Run & Driver Notes
           - **Windows SmartScreen:** Because this community desktop release is unsigned, Edge/Chrome and Windows SmartScreen may warn on first run. Verify the SHA-256 checksum above, then choose **More info -> Run anyway**.
           - **Runtime:** Requires Windows 10/11 (x64) and [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) (usually already installed on gaming PCs).
-          - **Optional WHQL Drivers:** Native Passthrough works with zero drivers. For virtual Xbox 360 / DualShock 4 output or double-input cloaking, install official WHQL [ViGEmBus v1.22.0](https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0) and [HidHide v1.5.230.0](https://github.com/nefarius/HidHide/releases/tag/v1.5.230.0) (Admin UAC + reboot required for HidHide; close HidHide Configuration Client afterwards). See `README.md` for full setup and emergency uncloak instructions.
+          - **Optional WHQL Drivers & In-App Updates:** Native Passthrough works with zero drivers. Open **Devices & System -> Components, Drivers & Updates** inside PulsePad Studio to check versions on demand, install/update/uninstall WHQL **ViGEmBus** and **HidHide** (with Authenticode verification and fail-closed HidHide uncloak safety), or apply verified in-place PulsePad Studio updates without manual reinstall. See `README.md` for full setup and emergency uncloak instructions.
 
           See [`CHANGELOG.md`](https://github.com/__REPO__/blob/__TAG__/CHANGELOG.md) for full details.
           '@.Replace('__TAG__', $tag).Replace('__REPO__', $env:GITHUB_REPOSITORY).Replace('__SUMS__', $sumsContent)

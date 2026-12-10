@@ -4,6 +4,7 @@
 //! Durable Profiles + Zero-Alloc SendInput, Cemuhook DSU, CueBus v1.0, and Modular 4-File Engine.
 
 pub mod bluetooth;
+pub mod components;
 pub mod cuebus;
 pub mod dsu;
 pub mod engine;

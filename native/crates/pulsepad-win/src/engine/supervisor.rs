@@ -581,7 +581,8 @@ fn attach_sony_slot(
         let st = mgr.refresh_status();
         let want_virtual = pulsepad_core::effective_virtual_mode(dev.model, active_prof.virtual_mode)
             != VirtualControllerMode::NativeOnly;
-        if st.installed
+        if !core.hidhide_maintenance_active.load(Ordering::Relaxed)
+            && st.installed
             && !st.busy
             && st.active
             && want_virtual

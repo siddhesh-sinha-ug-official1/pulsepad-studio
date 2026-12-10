@@ -9,6 +9,7 @@
 //! - `loopback-test <speaker|headset> [secs]` : Live Windows WASAPI audio -> BT DualSense benchmark.
 //! - `haptics-sync <10667us|15of16> [secs]` : Phase-aligned DualSense 0x36 audio + bass-haptics verification.
 //! - `audio-verify`    : Self-verifying in-RAM acoustic FFT test with Ctrl+C + RAII DualSense mic re-mute & `Zeroizing`.
+//! - `lighting-verify` : Live DualSense BT `0x36` (`0x90` state TLV) LED & adaptive trigger verification.
 
 use parking_lot::Mutex;
 use pulsepad_codecs::{
@@ -18,7 +19,8 @@ use pulsepad_codecs::{
 use pulsepad_core::{
     AudioRouteTarget, BluetoothAudioDestination, ControllerGeneration, ControllerInputState,
     ControllerModel, ControllerProfile, ControllerTransport, DualSenseAudioContract,
-    DualSenseCadenceMode, HapticsDspConfig, HapticsMixPolicy, LedConfig, VirtualControllerMode,
+    DualSenseCadenceMode, HapticsDspConfig, HapticsMixPolicy, LedConfig, LightBrightness,
+    TriggerEffectConfig, VirtualControllerMode,
 };
 use pulsepad_dsp::{BassHapticsDsp, CadencePacketKind, HAPTICS_FRAME_BYTES};
 use pulsepad_protocol::ds4::{
@@ -96,6 +98,9 @@ fn main() {
         "components" => {
             run_components_probe();
         }
+        "lighting-verify" => {
+            run_dualsense_lighting_verify(&stop_flag);
+        }
         _ => {
             println!("PulsePad Studio HIL CLI (v{})", env!("CARGO_PKG_VERSION"));
             println!("Usage:");
@@ -109,6 +114,7 @@ fn main() {
             println!("  pulsepad-hil loopback-test <speaker|headset> [seconds]");
             println!("  pulsepad-hil haptics-sync <10667us|15of16> [seconds]");
             println!("  pulsepad-hil audio-verify");
+            println!("  pulsepad-hil lighting-verify");
         }
     }
 }
@@ -1274,6 +1280,217 @@ fn run_dualsense_audio_ab_verify(global_stop: &Arc<AtomicBool>) {
     drop(mono_pcm);
     drop(guard);
     println!("  [OK] DualSense microphone re-muted & in-RAM PCM buffer zeroized.");
+}
+
+/// Live DualSense Bluetooth silicon verification proving `0x36` (`0x90` state TLV alongside silent
+/// `0x96` headset Opus audio) actually applies LED/trigger state on DualSense FW `0x0641`, verified
+/// objectively via DualSense input report `trigger_status_l` readback (armed -> disarmed).
+fn run_dualsense_lighting_verify(stop: &Arc<AtomicBool>) {
+    println!("=== PulsePad DualSense BT 0x36 State & Lighting Hardware Verification ===");
+    let hids = enumerate_sony_hid_controllers();
+    let Some(dev) = hids
+        .into_iter()
+        .find(|d| d.model.is_dualsense() && d.transport == ControllerTransport::Bluetooth)
+    else {
+        println!("No Bluetooth DualSense controller found.");
+        return;
+    };
+
+    let Ok(mut reader) = OverlappedHidHandle::open(
+        &dev.device_path,
+        dev.input_report_len,
+        dev.output_report_len,
+        false,
+        false,
+    ) else {
+        println!("Failed to open DualSense HID reader.");
+        return;
+    };
+    let Ok(mut writer) =
+        OverlappedHidHandle::open_write_only(&dev.device_path, dev.output_report_len, false)
+    else {
+        println!("Failed to open DualSense HID writer.");
+        return;
+    };
+    let Ok(opus) = DualSenseOpusEncoder::new() else {
+        println!("Failed to init Opus encoder.");
+        return;
+    };
+    let silent_opus = *opus.silent_frame();
+    let zero_hap = [0u8; HAPTICS_FRAME_BYTES];
+    let generation = ControllerGeneration::next();
+
+    let read_trigger_status = |rdr: &mut OverlappedHidHandle, wait_ms: u64| -> Option<(u8, u8)> {
+        let deadline = Instant::now() + Duration::from_millis(wait_ms);
+        let mut last = None;
+        while Instant::now() < deadline {
+            if let Ok(Some(raw)) = rdr.read_timeout(Duration::from_millis(25))
+                && let Ok(st) =
+                    parse_dualsense_input(raw, dev.model, ControllerTransport::Bluetooth, generation)
+            {
+                last = Some((st.trigger_status_l, st.trigger_status_r));
+            }
+        }
+        last
+    };
+
+    let mut params = DualSenseOutputParams {
+        transport: ControllerTransport::Bluetooth,
+        audio_route: AudioRouteTarget::ForceHeadsetJack,
+        headphone_volume_pct: 75,
+        speaker_volume_pct: 80,
+        mic_muted: true,
+        leds: LedConfig {
+            r: 0,
+            g: 184,
+            b: 255,
+            brightness: LightBrightness::High,
+            player_led_mask: 0x07,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let mut st = [0u8; DS5_SET_STATE_LEN];
+    let mut r31 = [0u8; DS5_BT_OUTPUT_STATE_LEN];
+    let mut r32 = [0u8; DS5_BT_PRIME_LEN];
+    let mut r35 = [0u8; DS5_BT_SPEAKER_LEN];
+    let mut r36 = [0u8; DS5_BT_COMBINED_LEN];
+    let mut seq = 0u8;
+    let mut pkt = 0u8;
+
+    // Step 0: Disarm L2/R2 via 0x31 + run BT takeover LIGHT_OUT + audio prime
+    let init_dirty = DualSenseDirtyFlags {
+        triggers: true,
+        audio_route: true,
+        initial_bt_takeover: true,
+        ..Default::default()
+    };
+    build_dualsense_set_state(&params, init_dirty, &mut st);
+    seq = (seq + 1) & 0x0F;
+    build_dualsense_bt_state_report(seq, &st, &mut r31);
+    let _ = writer.write_report_timed(&r31, Duration::from_millis(25));
+
+    build_dualsense_set_state(&params, DualSenseDirtyFlags::audio_only(), &mut st);
+    build_dualsense_bt_prime_report(&st, &mut r32);
+    let _ = writer.write_report_timed(&r32, Duration::from_millis(25));
+
+    let baseline = read_trigger_status(&mut reader, 80);
+    println!("  Baseline trigger_status (L, R): {:?}", baseline);
+
+    // Step 1: Stream 3 ticks of silent 0x35 (settling after LIGHT_OUT)
+    let mut pacer = HighResPacer::new(Duration::from_micros(10_667));
+    for _ in 0..3 {
+        seq = (seq + 1) & 0x0F;
+        pkt = pkt.wrapping_add(1);
+        build_dualsense_bt_audio_report(
+            seq,
+            pkt,
+            DualSenseAudioContract::DualSenseClient,
+            BluetoothAudioDestination::DualSenseHeadset,
+            false,
+            &silent_opus,
+            &mut r35,
+        );
+        let _ = writer.write_report_timed(&r35, Duration::from_millis(25));
+        pacer.wait_next();
+    }
+
+    // Step 2: Send 0x36 Combined carrying ONLY 0x90 TLV (Cyan LED + L2 Continuous trigger) + silent 0x96 audio
+    params.trigger_left = TriggerEffectConfig::Continuous {
+        start: 20,
+        force: 120,
+    };
+    let arm_dirty = DualSenseDirtyFlags {
+        leds: true,
+        triggers: true,
+        ..Default::default()
+    };
+    build_dualsense_set_state(&params, arm_dirty, &mut st);
+    seq = (seq + 1) & 0x0F;
+    pkt = pkt.wrapping_add(1);
+    build_dualsense_bt_combined_report(
+        seq,
+        pkt,
+        DualSenseAudioContract::DualSenseClient,
+        BluetoothAudioDestination::DualSenseHeadset,
+        false,
+        &st,
+        &zero_hap,
+        Some(&silent_opus),
+        &mut r36,
+    );
+    let res_arm = writer.write_report_timed(&r36, Duration::from_millis(25));
+    let mut after_0x36_arm = None;
+    for _ in 0..15 {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        seq = (seq + 1) & 0x0F;
+        pkt = pkt.wrapping_add(1);
+        build_dualsense_bt_audio_report(
+            seq,
+            pkt,
+            DualSenseAudioContract::DualSenseClient,
+            BluetoothAudioDestination::DualSenseHeadset,
+            false,
+            &silent_opus,
+            &mut r35,
+        );
+        let _ = writer.write_report_timed(&r35, Duration::from_millis(25));
+        if let Ok(Some(raw)) = reader.read_timeout(Duration::from_millis(8))
+            && let Ok(parsed) =
+                parse_dualsense_input(raw, dev.model, ControllerTransport::Bluetooth, generation)
+        {
+            after_0x36_arm = Some((parsed.trigger_status_l, parsed.trigger_status_r));
+        }
+        pacer.wait_next();
+    }
+    println!(
+        "  After 0x36 (0x90 TLV Cyan LED + L2 Continuous): write={:?} | trigger_status (L, R)={:?}",
+        res_arm, after_0x36_arm
+    );
+
+    // Step 3: Send 0x36 Combined disarming L2 -> Off + setting Arctic White LED (226, 232, 240)
+    params.trigger_left = TriggerEffectConfig::Off;
+    params.leds.r = 226;
+    params.leds.g = 232;
+    params.leds.b = 240;
+    build_dualsense_set_state(&params, arm_dirty, &mut st);
+    seq = (seq + 1) & 0x0F;
+    pkt = pkt.wrapping_add(1);
+    build_dualsense_bt_combined_report(
+        seq,
+        pkt,
+        DualSenseAudioContract::DualSenseClient,
+        BluetoothAudioDestination::DualSenseHeadset,
+        false,
+        &st,
+        &zero_hap,
+        Some(&silent_opus),
+        &mut r36,
+    );
+    let res_disarm = writer.write_report_timed(&r36, Duration::from_millis(25));
+    let after_0x36_disarm = read_trigger_status(&mut reader, 120);
+    println!(
+        "  After 0x36 (0x90 TLV Arctic White + L2 Off): write={:?} | trigger_status (L, R)={:?}",
+        res_disarm, after_0x36_disarm
+    );
+
+    // Cleanly disarm audio route & ensure L2/R2 Off via 0x31
+    params.audio_route = AudioRouteTarget::Off;
+    let end_dirty = DualSenseDirtyFlags {
+        triggers: true,
+        audio_route: true,
+        leds: true,
+        ..Default::default()
+    };
+    build_dualsense_set_state(&params, end_dirty, &mut st);
+    seq = (seq + 1) & 0x0F;
+    build_dualsense_bt_state_report(seq, &st, &mut r31);
+    let _ = writer.write_report_timed(&r31, Duration::from_millis(25));
+    let after_0x31_end = read_trigger_status(&mut reader, 100);
+    println!("  After final 0x31 disarm: trigger_status (L, R)={:?}", after_0x31_end);
 }
 
 fn print_interval_summary(deltas: &mut [u32]) {

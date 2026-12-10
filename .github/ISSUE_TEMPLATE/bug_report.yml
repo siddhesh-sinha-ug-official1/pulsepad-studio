@@ -13,7 +13,7 @@ body:
     attributes:
       label: PulsePad Studio Version & Install Method
       description: Release version and whether you used Setup.exe, Portable Zip, or built from source.
-      placeholder: "v2.3.0 — Windows Installer (Setup.exe)"
+      placeholder: "v2.3.1 — Windows Installer (Setup.exe)"
     validations:
       required: true
 
@@ -62,7 +62,7 @@ body:
     attributes:
       label: Sanitized Diagnostic Output (Optional but Helpful)
       description: |
-        Run from PowerShell (Installer: `& "$env:LOCALAPPDATA\Programs\PulsePad Studio\pulsepad-hil.exe" probe`, `components`, and `driver-probe`; Portable: `.\pulsepad-hil.exe probe`, `components`, and `driver-probe`). Remember to redact your username and Bluetooth MAC addresses!
+        Run from PowerShell (Installer: `& "$env:LOCALAPPDATA\Programs\PulsePad Studio\pulsepad-hil.exe" probe`, `components`, and `driver-probe`; Portable: `.\pulsepad-hil.exe probe`, `components`, and `driver-probe`). If the app crashed, you may also paste `%LOCALAPPDATA%\PulsePadStudio\last_crash.log`. Remember to review and redact your username and Bluetooth MAC addresses before submitting!
       render: text
     validations:
       required: false
@@ -72,7 +72,7 @@ body:
     attributes:
       label: Scope & Privacy Confirmation
       options:
-        - label: I redacted my Windows username paths and real Bluetooth MAC addresses from pasted logs.
+        - label: I reviewed and redacted my Windows username paths and real Bluetooth MAC addresses from any pasted CLI output or `last_crash.log`.
           required: true
         - label: I confirm this report is about supported controller/app functionality, not macros, rapid-fire, or anti-cheat bypasses.
           required: true

@@ -3,14 +3,14 @@
 //! Responsibilities:
 //! - Sony HID slots: waits via `OverlappedHidHandle::read_or_wake(slot.wakes.input.0, 250 ms)`
 //!   so `E-STOP` or shutdown wakes in `< 1 ms` without waiting for the next packet.
-//! - Physical Xbox slots: polls `XInputGetState` at `8 ms` (`125 Hz`) using `WaitForSingleObject`
-//!   on `slot.wakes.input.0` (zero wakeups when 0 Xbox controllers are connected).
+//! - Physical Xbox slots: polls `XInputGetState` at `4 ms` (`250 Hz`) using `HighResPacer`
+//!   + `slot.wakes.input.0` (zero wakeups when 0 Xbox controllers are connected).
 //! - Drives zero-alloc `DesktopInputProcessor`, clean-room `VirtualGamepadSession`, DSU slot feed,
 //!   and wait-free rumble/jack bridges to `slot_output`.
 //! - Suppresses Mute-button software toggle whenever `MuteButton` has an explicit profile remap.
 
 use crate::dsu::{DsuSlotData, update_dsu_slot};
-use crate::engine::PulsePadEngineCore;
+use crate::engine::{HighResPacer, PulsePadEngineCore};
 use crate::hid::OverlappedHidHandle;
 use crate::profiles::DesktopInputProcessor;
 use crate::virtual_pad::{VirtualGamepadSession, is_xinput_bus_full_error};
@@ -36,6 +36,7 @@ pub(crate) fn run_sony_input_worker(
     dsu_slots: Arc<Mutex<[DsuSlotData; 4]>>,
     dsu_lane: Option<usize>,
 ) {
+    let _rt_guard = crate::MmcssGuard::enter_games();
     let slot = &core.slots[slot_idx];
     let (model, transport, bt_mac, imu_cal) = {
         let m = slot.meta.read();
@@ -55,6 +56,7 @@ pub(crate) fn run_sony_input_worker(
     let mut last_vmode_err: Option<Instant> = None;
     let mut xinput_bus_full = false;
     let mut dongle_was_disconnected = false;
+    let mut last_lb_clear_seq = slot.game_lightbar_clear_seq.load(Ordering::Acquire);
 
     while !slot.stop.load(Ordering::Relaxed) && !core.shutting_down.load(Ordering::Relaxed) {
         if core.vigem_maintenance_active.load(Ordering::Relaxed) && vpad.is_plugged() {
@@ -123,6 +125,52 @@ pub(crate) fn run_sony_input_worker(
                     slot.wakes.output.signal();
                 }
 
+                // HOT PATH FIRST: transform & submit physical input straight to ViGEmBus before
+                // battery/jack, mute-button, DSU, or telemetry bookkeeping for minimum input latency!
+                let profile = Arc::clone(&*slot.profile.read());
+                let estop = core.emergency_stop.load(Ordering::Relaxed);
+                let lb_clear_seq = slot.game_lightbar_clear_seq.load(Ordering::Acquire);
+                if lb_clear_seq != last_lb_clear_seq {
+                    last_lb_clear_seq = lb_clear_seq;
+                    vpad.clear_game_lightbar();
+                }
+
+                let gyro_rs = desktop.process_frame(&state, &imu_cal, &profile, !estop);
+
+                // Ensure virtual controller mode matches effective profile policy (with 3s retry backoff on driver error).
+                // During ViGEmBus install/update/uninstall maintenance, keep all virtual targets unplugged.
+                let desired_vmode = if core.vigem_maintenance_active.load(Ordering::Relaxed) {
+                    pulsepad_core::VirtualControllerMode::NativeOnly
+                } else {
+                    effective_virtual_mode(model, profile.virtual_mode)
+                };
+                if desired_vmode != pulsepad_core::VirtualControllerMode::Xbox360 {
+                    xinput_bus_full = false;
+                }
+                if vpad.active_mode() != desired_vmode
+                    && last_vmode_err.is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
+                {
+                    match vpad.ensure_mode(desired_vmode) {
+                        Ok(()) => {
+                            last_vmode_err = None;
+                            xinput_bus_full = false;
+                        }
+                        Err(err) => {
+                            last_vmode_err = Some(Instant::now());
+                            xinput_bus_full = is_xinput_bus_full_error(&err);
+                        }
+                    }
+                    core.bump_structural_seq();
+                }
+
+                if estop {
+                    vpad.reset_neutral();
+                } else {
+                    let _ = vpad.update_from_input(&state, &profile, gyro_rs);
+                }
+
+                let now = Instant::now();
+
                 // Update structural flags on battery/charging/jack change
                 let hp_plugged = (state.jack_status & jack_flags::HEADPHONES_PLUGGED) != 0;
                 slot.jack_headphones.store(hp_plugged, Ordering::Relaxed);
@@ -147,7 +195,6 @@ pub(crate) fn run_sony_input_worker(
                 }
 
                 // Compute exact RX packet rate (Hz)
-                let now = Instant::now();
                 rx_count_window += 1;
                 let mut new_rx_hz: Option<u16> = None;
                 match rx_window_start {
@@ -159,8 +206,6 @@ pub(crate) fn run_sony_input_worker(
                     }
                     _ => {}
                 }
-
-                let profile = Arc::clone(&*slot.profile.read());
 
                 // DualSense Mute button state machine (suppressed if user explicitly remapped MuteButton!)
                 if model.is_dualsense() && !mute_button_is_remapped(&profile) {
@@ -206,7 +251,12 @@ pub(crate) fn run_sony_input_worker(
                                     }
                                     ov.software_mic_muted
                                 };
-                                let _ = set_windows_default_mic_mute(new_mic_muted);
+                                // Offload COM endpoint volume toggle so controller input never stalls!
+                                let _ = std::thread::Builder::new()
+                                    .name("pulsepad-mic-mute".into())
+                                    .spawn(move || {
+                                        let _ = set_windows_default_mic_mute(new_mic_muted);
+                                    });
                             }
                             MuteButtonBehavior::Ps5DefaultShortLong => {
                                 let mut ov = slot.overrides.lock();
@@ -221,41 +271,6 @@ pub(crate) fn run_sony_input_worker(
                 } else {
                     mute_down_since = None;
                     mute_long_fired = false;
-                }
-
-                let estop = core.emergency_stop.load(Ordering::Relaxed);
-                let gyro_rs = desktop.process_frame(&state, &imu_cal, &profile, !estop);
-
-                // Ensure virtual controller mode matches effective profile policy (with 3s retry backoff on driver error).
-                // During ViGEmBus install/update/uninstall maintenance, keep all virtual targets unplugged.
-                let desired_vmode = if core.vigem_maintenance_active.load(Ordering::Relaxed) {
-                    pulsepad_core::VirtualControllerMode::NativeOnly
-                } else {
-                    effective_virtual_mode(model, profile.virtual_mode)
-                };
-                if desired_vmode != pulsepad_core::VirtualControllerMode::Xbox360 {
-                    xinput_bus_full = false;
-                }
-                if vpad.active_mode() != desired_vmode
-                    && last_vmode_err.is_none_or(|t| t.elapsed() >= Duration::from_secs(3))
-                {
-                    match vpad.ensure_mode(desired_vmode) {
-                        Ok(()) => {
-                            last_vmode_err = None;
-                            xinput_bus_full = false;
-                        }
-                        Err(err) => {
-                            last_vmode_err = Some(Instant::now());
-                            xinput_bus_full = is_xinput_bus_full_error(&err);
-                        }
-                    }
-                    core.bump_structural_seq();
-                }
-
-                if estop {
-                    vpad.reset_neutral();
-                } else {
-                    let _ = vpad.update_from_input(&state, &profile, gyro_rs);
                 }
 
                 let fb = if estop || !profile.virtual_rumble_passthrough {
@@ -350,6 +365,7 @@ pub(crate) fn run_xbox_input_worker(
     generation: ControllerGeneration,
     xinput_idx: u32,
 ) {
+    let _rt_guard = crate::MmcssGuard::enter_games();
     let slot = &core.slots[slot_idx];
     let (model, transport) = {
         let m = slot.meta.read();
@@ -358,6 +374,7 @@ pub(crate) fn run_xbox_input_worker(
 
     let mut vpad = VirtualGamepadSession::new_off();
     let mut desktop = DesktopInputProcessor::new();
+    let mut pacer = HighResPacer::new(Duration::from_millis(4)); // Exact 250 Hz high-res polling!
     let mut rx_window_start: Option<Instant> = None;
     let mut rx_count = 0u32;
     let mut last_batt_poll: Option<Instant> = None;
@@ -468,8 +485,8 @@ pub(crate) fn run_xbox_input_worker(
             tel.game_rumble_lr = [fb.rumble_left, fb.rumble_right];
         }
 
-        // 125 Hz (8 ms) pacing, instantly interruptible by E-STOP or shutdown!
-        let _ = unsafe { WaitForSingleObject(slot.wakes.input.0, 8) };
+        // Exact 250 Hz (4 ms) high-res pacing, instantly interruptible by E-STOP or shutdown!
+        let _ = pacer.wait_next_or_wake(Some(slot.wakes.input.0));
     }
 
     desktop.release_all_held();

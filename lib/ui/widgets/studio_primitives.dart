@@ -206,7 +206,7 @@ class StudioSlider extends StatelessWidget {
           Text(helperText!, style: Theme.of(context).textTheme.labelSmall),
         ],
         Slider(
-          value: value.clamp(min, max),
+          value: value.isFinite ? value.clamp(min, max) : min,
           min: min,
           max: max,
           divisions: divisions,

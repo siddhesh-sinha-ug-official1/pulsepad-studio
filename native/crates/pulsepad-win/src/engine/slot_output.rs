@@ -58,11 +58,10 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::Threading::{
-    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW,
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, SetWaitableTimer,
     TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
 };
-use windows::core::w;
+use crate::MmcssGuard;
 
 /// Scoped RAII `timeBeginPeriod(ms)` guard (used ONLY as fallback if high-res waitable timer fails).
 struct TimePeriodGuard(u32);
@@ -84,22 +83,175 @@ impl Drop for TimePeriodGuard {
     }
 }
 
-/// Scoped RAII MMCSS `"Pro Audio"` thread boost acquired ONLY during active real-time BT audio streaming.
-struct MmcssGuard(HANDLE);
+/// Decide whether a DualSense Bluetooth audio tick must emit `0x36` (Combined state + haptics + Opus)
+/// vs. `0x35` (Audio-only Opus).
+///
+/// Key invariants:
+/// - Always emits `0x36` when haptics DSP produced a `Combined0x36` frame.
+/// - Always emits `0x36` when any `dirty` state flag (LEDs, player dots, triggers, audio route,
+///   volume, mute LED) is pending AND haptics is disabled (`mix_policy == Off` / `ceiling == 0`),
+///   in `Cadence10667Us`/`Lockstep3200Hz`, or during `estop` — so user lighting/volume/trigger edits
+///   are NEVER dropped while streaming BT audio!
+/// - Defers non-E-STOP `dirty` by strictly 1 tick (`10 ms`) ONLY on Bresenham `15:16` tick `16/16`
+///   when active haptics is running, preserving exact `3000.000 Hz` haptic cadence.
+pub(crate) fn should_send_ds5_combined(
+    kind: CadencePacketKind,
+    dirty_any: bool,
+    estop: bool,
+    mix_policy: HapticsMixPolicy,
+    intensity_ceiling: f32,
+    cadence: DualSenseCadenceMode,
+) -> bool {
+    if kind == CadencePacketKind::Combined0x36 {
+        return true;
+    }
+    if !dirty_any {
+        return false;
+    }
+    let haptics_disabled =
+        estop || mix_policy == HapticsMixPolicy::Off || intensity_ceiling <= 0.001;
+    let defer_for_bresenham_skip = !haptics_disabled
+        && cadence == DualSenseCadenceMode::Bresenham15Of16
+        && kind == CadencePacketKind::AudioOnly0x35;
+    !defer_for_bresenham_skip
+}
 
-impl MmcssGuard {
-    fn enter_pro_audio() -> Option<Self> {
-        let mut task_idx = 0u32;
-        let h = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task_idx) }.ok()?;
-        if h.is_invalid() { None } else { Some(Self(h)) }
+/// Self-tuning low-latency ring-buffer target (`min_frames..=max_frames`):
+/// starts at the tightest safe latency floor (`15 ms` DS5 / `22.7 ms` DS4), steps upward by
+/// `+2 ms` (`+96` frames) only if `>= 2` genuine mid-stream underrun bursts happen within 5 s
+/// (confirmed by resuming non-silent audio, so track pauses/stops never falsely ratchet latency),
+/// and gently relaxes back toward `min_frames` after 30 s of clean streaming.
+struct AdaptiveJitterTarget {
+    min_frames: f64,
+    max_frames: f64,
+    step_frames: f64,
+    current_frames: f64,
+    underrun_count: u32,
+    pending_underrun_burst: bool,
+    underrun_window_start: Option<Instant>,
+    last_underrun_at: Option<Instant>,
+    last_relax_at: Option<Instant>,
+}
+
+impl AdaptiveJitterTarget {
+    fn new(min_frames: f64, max_frames: f64, step_frames: f64) -> Self {
+        Self {
+            min_frames,
+            max_frames: max_frames.max(min_frames),
+            step_frames: step_frames.max(16.0),
+            current_frames: min_frames,
+            underrun_count: 0,
+            pending_underrun_burst: false,
+            underrun_window_start: None,
+            last_underrun_at: None,
+            last_relax_at: None,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.current_frames = self.min_frames;
+        self.underrun_count = 0;
+        self.pending_underrun_burst = false;
+        self.underrun_window_start = None;
+        self.last_underrun_at = None;
+        self.last_relax_at = None;
+    }
+
+    fn target(&self) -> f64 {
+        self.current_frames
+    }
+
+    fn target_usize(&self) -> usize {
+        self.current_frames.round().max(16.0) as usize
+    }
+
+    /// Record one output tick. Only commits a tentative underrun burst when live non-silent
+    /// audio resumes; if the stream transitions to `is_silent`, the burst is discarded as a pause.
+    fn record_tick(&mut self, is_underrun: bool, is_silent: bool, now: Instant) {
+        if is_silent {
+            self.pending_underrun_burst = false;
+            return;
+        }
+        if is_underrun {
+            self.pending_underrun_burst = true;
+            return;
+        }
+        if self.pending_underrun_burst {
+            self.pending_underrun_burst = false;
+            self.on_underrun(now);
+        } else {
+            self.on_clean_tick(now);
+        }
+    }
+
+    fn on_underrun(&mut self, now: Instant) {
+        self.last_underrun_at = Some(now);
+        self.last_relax_at = None;
+        match self.underrun_window_start {
+            Some(start) if now.duration_since(start) <= Duration::from_secs(5) => {
+                self.underrun_count = self.underrun_count.saturating_add(1);
+            }
+            _ => {
+                self.underrun_window_start = Some(now);
+                self.underrun_count = 1;
+            }
+        }
+        if self.underrun_count >= 2 {
+            self.current_frames = (self.current_frames + self.step_frames).min(self.max_frames);
+            self.underrun_count = 0;
+            self.underrun_window_start = Some(now);
+        }
+    }
+
+    fn on_clean_tick(&mut self, now: Instant) {
+        if self.current_frames <= self.min_frames {
+            return;
+        }
+        let quiet_since = self.last_underrun_at.or(self.last_relax_at);
+        if let Some(since) = quiet_since
+            && now.duration_since(since) >= Duration::from_secs(30)
+            && self
+                .last_relax_at
+                .is_none_or(|r| now.duration_since(r) >= Duration::from_secs(30))
+        {
+            self.current_frames = (self.current_frames - self.step_frames).max(self.min_frames);
+            self.last_relax_at = Some(now);
+        }
     }
 }
 
-impl Drop for MmcssGuard {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = AvRevertMmThreadCharacteristics(self.0);
+/// Apply a 32-frame (`0.67 ms` @ 48 kHz) click-free micro-fade-out at genuine underrun edges
+/// and a 32-frame linear micro-fade-in on the first full frame after an underrun.
+fn apply_underrun_fade(
+    pcm_interleaved: &mut [f32],
+    written_frames: usize,
+    total_frames: usize,
+    prev_underrun: &mut bool,
+) {
+    const FADE_FRAMES: usize = 32;
+    let clamped_w = written_frames.min(total_frames);
+    if clamped_w < total_frames {
+        let fade_len = clamped_w.min(FADE_FRAMES);
+        if fade_len > 0 {
+            let start = clamped_w - fade_len;
+            for i in 0..fade_len {
+                let gain = 1.0 - ((i + 1) as f32 / fade_len as f32);
+                let idx = (start + i) * 2;
+                pcm_interleaved[idx] *= gain;
+                pcm_interleaved[idx + 1] *= gain;
+            }
         }
+        pcm_interleaved[clamped_w * 2..total_frames * 2].fill(0.0);
+        *prev_underrun = true;
+    } else if *prev_underrun {
+        let fade_len = total_frames.min(FADE_FRAMES);
+        for i in 0..fade_len {
+            let gain = (i + 1) as f32 / fade_len as f32;
+            let idx = i * 2;
+            pcm_interleaved[idx] *= gain;
+            pcm_interleaved[idx + 1] *= gain;
+        }
+        *prev_underrun = false;
     }
 }
 
@@ -496,6 +648,11 @@ fn run_dualsense_output_loop(
     let mut pkt_counter = 0u8;
     let mut bt_audio_primed = false;
     let mut bt_takeover_done = !is_bt;
+    let mut bt_leds_settle_ticks = 0u8;
+    let mut bt_takeover_settle_until: Option<Instant> = None;
+    let mut consecutive_write_errs = 0u32;
+    let mut prev_underrun = false;
+    let mut jitter = AdaptiveJitterTarget::new(720.0, 1152.0, 96.0);
     let mut last_params: Option<DualSenseOutputParams> = None;
     let mut classic_rumble_latched = false;
     let mut armed_triggers = false;
@@ -629,8 +786,9 @@ fn run_dualsense_output_loop(
             {
                 usb_mirror_guard = Some(core.audio_hub.register_active_mirror(ep));
             }
-            let cap = audio_cap
-                .get_or_insert_with(|| AudioDspCapture::new(Arc::clone(&core.audio_hub), 1152.0));
+            let cap = audio_cap.get_or_insert_with(|| {
+                AudioDspCapture::new(Arc::clone(&core.audio_hub), jitter.target())
+            });
             let pid = if ov.session_target_pid > 0 {
                 ov.session_target_pid
             } else {
@@ -806,14 +964,13 @@ fn run_dualsense_output_loop(
             &mut armed_rumble,
             &mut armed_audio,
             bt_streaming,
-            &mut classic_rumble_latched,
+            classic_rumble_latched,
         );
-        if !bt_takeover_done {
-            dirty.initial_bt_takeover = true;
-            bt_takeover_done = true;
-        }
 
         if bt_streaming {
+            let Some(dest) = bt_dest else {
+                continue;
+            };
             // Enter ActiveAudioRt governor state (MMCSS + lazy high-res pacer)
             let tick_us = match profile.audio.ds5_cadence {
                 DualSenseCadenceMode::Cadence10667Us => 10_667,
@@ -823,9 +980,10 @@ fn run_dualsense_output_loop(
             };
             if pacer.is_none() {
                 mmcss = MmcssGuard::enter_pro_audio();
-                pacer = Some(HighResPacer::new(Duration::from_micros(tick_us)));
             }
-            let active_pacer = pacer.as_mut().unwrap();
+            let active_pacer = pacer.get_or_insert_with(|| {
+                HighResPacer::new(Duration::from_micros(tick_us))
+            });
             active_pacer.set_interval(Duration::from_micros(tick_us));
 
             if !matches!(codec, Some(BtCodec::Ds5Opus(_))) {
@@ -833,8 +991,10 @@ fn run_dualsense_output_loop(
                     .ok()
                     .map(|e| BtCodec::Ds5Opus(Box::new(e)));
             }
-            let cap = audio_cap
-                .get_or_insert_with(|| AudioDspCapture::new(Arc::clone(&core.audio_hub), 1152.0));
+            let cap = audio_cap.get_or_insert_with(|| {
+                AudioDspCapture::new(Arc::clone(&core.audio_hub), jitter.target())
+            });
+            cap.asrc.set_target_fill(jitter.target());
             if chirp_remaining_ticks == 0 {
                 let pid = if ov.session_target_pid > 0 {
                     ov.session_target_pid
@@ -847,19 +1007,64 @@ fn run_dualsense_output_loop(
                 );
             }
 
-            let dest = bt_dest.unwrap();
             if !bt_audio_primed {
-                // Empirically verified DualSense BT prime sequence: 0x31 audio_only -> 0x32 prime
-                build_dualsense_set_state(&params, DualSenseDirtyFlags::audio_only(), &mut state_buf);
+                // Empirically verified DualSense BT prime sequence: 0x31 -> 0x32 prime.
+                // Perform two-stage BT LED takeover cleanly: send `LIGHT_OUT` (initial_bt_takeover)
+                // WITHOUT `leds` here, then deliver custom RGB + dots + triggers 2 ticks (~21 ms)
+                // later via `0x36` so Sony FW never cancels RGB with `LIGHT_OUT`!
+                // Check both write results so transient BT timeouts retry next tick instead of
+                // leaving audio unprimed or LED takeover skipped.
+                let need_takeover = !bt_takeover_done;
+                let prime_dirty = DualSenseDirtyFlags {
+                    audio_route: true,
+                    initial_bt_takeover: need_takeover,
+                    ..Default::default()
+                };
+                build_dualsense_set_state(&params, prime_dirty, &mut state_buf);
                 bt_seq = (bt_seq + 1) & 0x0F;
                 build_dualsense_bt_state_report(bt_seq, &state_buf, &mut bt_state_rep);
-                let _ = hid_out.write_report_timed(&bt_state_rep, Duration::from_millis(25));
+                let step1_ok = match hid_out.write_report_timed(&bt_state_rep, Duration::from_millis(25)) {
+                    Ok(us) => {
+                        if us > 0 {
+                            latency_win.push(us);
+                        }
+                        if need_takeover {
+                            bt_takeover_done = true;
+                            bt_leds_settle_ticks = 2;
+                            bt_takeover_settle_until = None;
+                        }
+                        true
+                    }
+                    Err(e) if e.is_fatal_disconnect() => break,
+                    Err(_) => {
+                        dropped_tx = dropped_tx.saturating_add(1);
+                        false
+                    }
+                };
 
-                build_dualsense_bt_prime_report(&state_buf, &mut bt_prime_rep);
-                let _ = hid_out.write_report_timed(&bt_prime_rep, Duration::from_millis(25));
-                bt_audio_primed = true;
-                last_params = Some(params);
-                dirty.audio_route = false;
+                if step1_ok {
+                    build_dualsense_set_state(
+                        &params,
+                        DualSenseDirtyFlags::audio_only(),
+                        &mut state_buf,
+                    );
+                    build_dualsense_bt_prime_report(&state_buf, &mut bt_prime_rep);
+                    match hid_out.write_report_timed(&bt_prime_rep, Duration::from_millis(25)) {
+                        Ok(us) => {
+                            if us > 0 {
+                                latency_win.push(us);
+                            }
+                            bt_audio_primed = true;
+                            // Do NOT overwrite `last_params` here — leave pending LEDs/triggers/mute_led
+                            // dirty so the follow-up `0x36` report commits them reliably!
+                            dirty.audio_route = false;
+                        }
+                        Err(e) if e.is_fatal_disconnect() => break,
+                        Err(_) => {
+                            dropped_tx = dropped_tx.saturating_add(1);
+                        }
+                    }
+                }
             }
 
             let want_in_frames = match profile.audio.ds5_cadence {
@@ -876,6 +1081,7 @@ fn run_dualsense_output_loop(
             );
             let chirp_active = chirp_remaining_ticks > 0;
             let chirp_hap_active = chirp_active && chirp_haptics;
+            let target_fill_u = jitter.target_usize();
             let (in_frames_avail, ring_cursor) = if chirp_active {
                 chirp_remaining_ticks -= 1;
                 let gen_frames = (want_in_frames + 4).min(528);
@@ -897,7 +1103,12 @@ fn run_dualsense_output_loop(
                 (gen_frames, None)
             } else if let Some(ring_arc) = cap.ring() {
                 let (fill, peeked, sgen, head) = {
-                    let ring = ring_arc.lock();
+                    let mut ring = ring_arc.lock();
+                    // Trim excess startup/post-pause lag (> target + 20 ms) immediately so latency
+                    // locks onto the low-latency floor without waiting seconds for +-250 ppm ASRC.
+                    if ring.len_frames() > target_fill_u + 960 {
+                        ring.trim_oldest_to(target_fill_u);
+                    }
                     let fill = ring.len_frames();
                     let (p, g, h) = ring.peek_with_cursor(&mut pcm_in_scratch[..peek_cap * 2]);
                     (fill, p, g, h)
@@ -922,9 +1133,20 @@ fn run_dualsense_output_loop(
                 step,
                 &mut pcm_opus_480,
             );
-            if w < DS5_OPUS_FRAME_SAMPLES {
-                pcm_opus_480[w * 2..].fill(0.0);
+            if !chirp_active {
+                jitter.record_tick(
+                    w < DS5_OPUS_FRAME_SAMPLES,
+                    cap.is_silent(),
+                    Instant::now(),
+                );
+                cap.asrc.set_target_fill(jitter.target());
             }
+            apply_underrun_fade(
+                &mut pcm_opus_480,
+                w,
+                DS5_OPUS_FRAME_SAMPLES,
+                &mut prev_underrun,
+            );
             if let Some((sgen, head)) = ring_cursor {
                 if let Some(ring_arc) = cap.ring() {
                     ring_arc.lock().consume_with_cursor(sgen, head, consumed);
@@ -965,12 +1187,24 @@ fn run_dualsense_output_loop(
             };
             let opus_ref = if opus_ok { Some(&opus_out) } else { None };
 
-            // On Bresenham 15/16 tick 16/16 (`AudioOnly0x35`), defer non-E-STOP state updates by 1 tick
-            // (10 ms) rather than injecting a zeroed 0x92 haptics payload into the DualSense DSP!
-            let send_combined = kind == CadencePacketKind::Combined0x36 || (estop && dirty.any());
-            if send_combined && dirty.any() {
+            // Let DualSense finish processing `LIGHT_OUT` takeover for 2 ticks (~21 ms) before
+            // transmitting the first RGB/player-dot `0x36` state payload.
+            if bt_leds_settle_ticks > 0 && !estop {
+                bt_leds_settle_ticks -= 1;
+                dirty = DualSenseDirtyFlags::default();
+            }
+
+            let send_combined = should_send_ds5_combined(
+                kind,
+                dirty.any(),
+                estop,
+                eff_haptics.mix_policy,
+                eff_haptics.intensity_ceiling,
+                profile.audio.ds5_cadence,
+            );
+            let sending_state = send_combined && dirty.any();
+            if sending_state {
                 build_dualsense_set_state(&params, dirty, &mut state_buf);
-                last_params = Some(params);
             } else {
                 state_buf.fill(0);
             }
@@ -989,7 +1223,7 @@ fn run_dualsense_output_loop(
                     opus_ref,
                     &mut bt_comb_rep,
                 );
-                hid_out.write_report_timed(&bt_comb_rep, Duration::from_millis(20))
+                hid_out.write_report_timed(&bt_comb_rep, Duration::from_millis(25))
             } else if let Some(op) = opus_ref {
                 build_dualsense_bt_audio_report(
                     bt_seq,
@@ -1007,12 +1241,28 @@ fn run_dualsense_output_loop(
 
             let mut err_code = cap.last_error;
             match write_res {
-                Ok(us) if us > 0 => latency_win.push(us),
-                Ok(_) => {}
+                Ok(us) => {
+                    consecutive_write_errs = 0;
+                    if sending_state {
+                        if dirty.rumble {
+                            classic_rumble_latched = false;
+                        }
+                        last_params = Some(params);
+                    }
+                    if us > 0 {
+                        latency_win.push(us);
+                    }
+                }
                 Err(e) if e.is_fatal_disconnect() => break,
                 Err(_) => {
                     dropped_tx = dropped_tx.saturating_add(1);
+                    consecutive_write_errs = consecutive_write_errs.saturating_add(1);
                     err_code = AudioErrorCode::HidWriteError;
+                    if consecutive_write_errs >= 4 {
+                        // Self-heal BT audio link after consecutive transient radio write errors.
+                        bt_audio_primed = false;
+                        consecutive_write_errs = 0;
+                    }
                 }
             }
 
@@ -1039,16 +1289,27 @@ fn run_dualsense_output_loop(
             );
 
             // Wait until next exact 10.667 / 10.0 ms deadline — wake early ONLY on `estop_wake`
-            // (NEVER on 250 Hz ViGEm game rumble!). Post-stall discards stale PCM cleanly.
+            // (NEVER on 250 Hz ViGEm game rumble!). On OS scheduling stalls, trim ONLY excess stale
+            // frames down to target fill instead of wiping the whole ring to silence!
             let stalled = active_pacer.wait_next_or_wake(Some(slot.wakes.estop_wake.0));
             if stalled {
-                if let Some(ring_arc) = cap.ring() {
-                    ring_arc.lock().clear();
+                let ring_empty = if let Some(ring_arc) = cap.ring() {
+                    let mut ring = ring_arc.lock();
+                    ring.trim_oldest_to(jitter.target_usize());
+                    ring.len_frames() == 0
+                } else {
+                    false
+                };
+                if ring_empty {
+                    cap.out_resampler.reset();
                 }
-                cap.out_resampler.reset();
             }
         } else {
             // ActiveInput power mode: drop pacer + MMCSS, release BT audio codecs & capture if idle!
+            bt_leds_settle_ticks = 0;
+            consecutive_write_errs = 0;
+            prev_underrun = false;
+            jitter.reset();
             if pacer.take().is_some() {
                 mmcss = None;
                 bt_audio_primed = false;
@@ -1062,7 +1323,37 @@ fn run_dualsense_output_loop(
                 cap.stop_capture();
             }
 
-            if dirty.any() {
+            // Two-stage BT LED takeover when not streaming audio: send `LIGHT_OUT` first (without
+            // `leds`), then enforce a monotonic 22 ms deadline (`bt_takeover_settle_until`) so early
+            // `slot.wakes.output` signals never cut the settling delay short before custom RGB!
+            let takeover_settling = bt_takeover_settle_until
+                .is_some_and(|deadline| Instant::now() < deadline);
+            if !takeover_settling {
+                bt_takeover_settle_until = None;
+            }
+            if is_bt && !bt_takeover_done {
+                let takeover_dirty = DualSenseDirtyFlags {
+                    initial_bt_takeover: true,
+                    ..Default::default()
+                };
+                build_dualsense_set_state(&params, takeover_dirty, &mut state_buf);
+                bt_seq = (bt_seq + 1) & 0x0F;
+                build_dualsense_bt_state_report(bt_seq, &state_buf, &mut bt_state_rep);
+                match hid_out.write_report_timed(&bt_state_rep, Duration::from_millis(25)) {
+                    Ok(us) => {
+                        bt_takeover_done = true;
+                        bt_takeover_settle_until = Some(Instant::now() + Duration::from_millis(22));
+                        if us > 0 {
+                            latency_win.push(us);
+                        }
+                    }
+                    Err(e) if e.is_fatal_disconnect() => break,
+                    Err(_) => dropped_tx = dropped_tx.saturating_add(1),
+                }
+            } else if dirty.any() && (!takeover_settling || estop) {
+                if estop {
+                    bt_takeover_settle_until = None;
+                }
                 build_dualsense_set_state(&params, dirty, &mut state_buf);
                 let write_res = if is_bt {
                     bt_seq = (bt_seq + 1) & 0x0F;
@@ -1079,12 +1370,19 @@ fn run_dualsense_output_loop(
                     }
                 };
                 match write_res {
-                    Ok(us) if us > 0 => latency_win.push(us),
-                    Ok(_) => {}
+                    Ok(us) => {
+                        if dirty.rumble {
+                            classic_rumble_latched =
+                                params.rumble_left > 0 || params.rumble_right > 0;
+                        }
+                        last_params = Some(params);
+                        if us > 0 {
+                            latency_win.push(us);
+                        }
+                    }
                     Err(e) if e.is_fatal_disconnect() => break,
                     Err(_) => dropped_tx = dropped_tx.saturating_add(1),
                 }
-                last_params = Some(params);
             }
 
             let usb_dest = if !is_bt && !estop && !ov.all_audio_muted {
@@ -1138,8 +1436,14 @@ fn run_dualsense_output_loop(
                 &mut last_err_code,
             );
 
-            // True zero-spin idle sleep (`250 ms`, `50 ms` only when animated RGB active, `33 ms` for USB mirror)
-            let wait_ms = if mirror_live {
+            // True zero-spin idle sleep (`250 ms`, `50 ms` when animated RGB active, `33 ms` USB mirror,
+            // or remaining monotonic takeover settle duration when awaiting Sony FW `LIGHT_OUT`).
+            let wait_ms = if let Some(deadline) = bt_takeover_settle_until {
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_millis()
+                    .clamp(1, 25) as u32
+            } else if mirror_live {
                 33
             } else if anim_active {
                 50
@@ -1229,7 +1533,7 @@ fn compute_dualsense_dirty(
     armed_rumble: &mut bool,
     armed_audio: &mut bool,
     bt_streaming: bool,
-    classic_rumble_latched: &mut bool,
+    classic_rumble_latched: bool,
 ) -> DualSenseDirtyFlags {
     let mut dirty = DualSenseDirtyFlags::default();
 
@@ -1242,7 +1546,6 @@ fn compute_dualsense_dirty(
             if !bt_streaming && (!is_usb_native_only || cur.rumble_left > 0 || cur.rumble_right > 0) {
                 dirty.rumble = true;
                 *armed_rumble = true;
-                *classic_rumble_latched = cur.rumble_left > 0 || cur.rumble_right > 0;
             }
             if !is_usb_native_only || cur.audio_route != AudioRouteTarget::Off || cur.all_audio_muted {
                 dirty.audio_route = true;
@@ -1265,9 +1568,8 @@ fn compute_dualsense_dirty(
         }
         Some(p) => {
             if bt_streaming {
-                if *classic_rumble_latched {
+                if classic_rumble_latched {
                     dirty.rumble = true;
-                    *classic_rumble_latched = false;
                 }
             } else if p.rumble_left != cur.rumble_left
                 || p.rumble_right != cur.rumble_right
@@ -1275,7 +1577,6 @@ fn compute_dualsense_dirty(
             {
                 dirty.rumble = true;
                 *armed_rumble = true;
-                *classic_rumble_latched = cur.rumble_left > 0 || cur.rumble_right > 0;
             }
             if p.haptic_lpf != cur.haptic_lpf {
                 dirty.haptic_lpf = true;
@@ -1360,6 +1661,9 @@ fn run_ds4_output_loop(
 
     let mut ds4_armed = false;
     let mut ds4_silent_ticks = 0u32;
+    let mut ds4_consecutive_write_errs = 0u32;
+    let mut ds4_prev_underrun = false;
+    let mut ds4_jitter = AdaptiveJitterTarget::new(1088.0, 1536.0, 96.0);
     let mut frame_num = 0u16;
     let mut last_ctrl_state: Option<(u8, u8, LedConfig, Ds4AudioOverlay)> = None;
     let mut last_erm_sent_at: Option<Instant> = None;
@@ -1674,13 +1978,18 @@ fn run_ds4_output_loop(
         };
 
         if bt_streaming {
+            let Some(dest) = bt_dest else {
+                continue;
+            };
             if !matches!(codec, Some(BtCodec::Ds4Sbc(_))) {
                 codec = DualShock4SbcEncoder::new_32khz()
                     .ok()
                     .map(|e| BtCodec::Ds4Sbc(Box::new(e)));
             }
-            let cap = audio_cap
-                .get_or_insert_with(|| AudioDspCapture::new(Arc::clone(&core.audio_hub), 1536.0));
+            let cap = audio_cap.get_or_insert_with(|| {
+                AudioDspCapture::new(Arc::clone(&core.audio_hub), ds4_jitter.target())
+            });
+            cap.asrc.set_target_fill(ds4_jitter.target());
             let chirp_active = chirp_remaining_ticks > 0;
             if !chirp_active {
                 let pid = if ov.session_target_pid > 0 {
@@ -1694,6 +2003,7 @@ fn run_ds4_output_loop(
                 );
             }
 
+            let target_fill_u = ds4_jitter.target_usize();
             let (in_frames_avail, ring_cursor) = if chirp_active {
                 chirp_remaining_ticks -= 1;
                 ds4_silent_ticks = 0;
@@ -1707,7 +2017,10 @@ fn run_ds4_output_loop(
                 (gen_frames, None)
             } else if let Some(ring_arc) = cap.ring() {
                 let (fill, peeked, sgen, head) = {
-                    let ring = ring_arc.lock();
+                    let mut ring = ring_arc.lock();
+                    if ring.len_frames() > target_fill_u + 960 {
+                        ring.trim_oldest_to(target_fill_u);
+                    }
                     let fill = ring.len_frames();
                     let (p, g, h) = ring.peek_with_cursor(&mut pcm_48k_scratch);
                     (fill, p, g, h)
@@ -1747,6 +2060,7 @@ fn run_ds4_output_loop(
                 mmcss = None;
                 pacer = None;
                 erm_engine.reset();
+                ds4_prev_underrun = false;
                 if ds4_armed {
                     let disarmed = Ds4AudioOverlay {
                         speaker_enabled: false,
@@ -1790,9 +2104,8 @@ fn run_ds4_output_loop(
 
             if pacer.is_none() {
                 mmcss = MmcssGuard::enter_pro_audio();
-                pacer = Some(HighResPacer::new(Duration::from_millis(16)));
             }
-            let active_pacer = pacer.as_mut().unwrap();
+            let active_pacer = pacer.get_or_insert_with(|| HighResPacer::new(Duration::from_millis(16)));
 
             if !ds4_armed {
                 cap.out_resampler.reset();
@@ -1824,9 +2137,20 @@ fn run_ds4_output_loop(
                 step,
                 &mut pcm_32k_512,
             );
-            if w < DS4_SBC_FRAME_SAMPLES * 4 {
-                pcm_32k_512[w * 2..].fill(0.0);
+            if !chirp_active {
+                ds4_jitter.record_tick(
+                    w < DS4_SBC_FRAME_SAMPLES * 4,
+                    cap.is_silent(),
+                    Instant::now(),
+                );
+                cap.asrc.set_target_fill(ds4_jitter.target());
             }
+            apply_underrun_fade(
+                &mut pcm_32k_512,
+                w,
+                DS4_SBC_FRAME_SAMPLES * 4,
+                &mut ds4_prev_underrun,
+            );
             if let Some((sgen, head)) = ring_cursor {
                 if let Some(ring_arc) = cap.ring() {
                     ring_arc.lock().consume_with_cursor(sgen, head, consumed);
@@ -1881,14 +2205,17 @@ fn run_ds4_output_loop(
                     dflags,
                     &mut bt_ctrl_rep,
                 );
-                let _ = hid_out.write_report_timed(&bt_ctrl_rep, Duration::from_millis(20));
-                erm_engine.clear_latched_rumble();
-                last_ctrl_state = Some((erm_r, erm_l, eff_leds, overlay));
-                last_erm_lr = (erm_l, erm_r);
-                last_erm_sent_at = Some(Instant::now());
+                if hid_out
+                    .write_report_timed(&bt_ctrl_rep, Duration::from_millis(20))
+                    .is_ok()
+                {
+                    erm_engine.clear_latched_rumble();
+                    last_ctrl_state = Some((erm_r, erm_l, eff_leds, overlay));
+                    last_erm_lr = (erm_l, erm_r);
+                    last_erm_sent_at = Some(Instant::now());
+                }
             }
 
-            let dest = bt_dest.unwrap();
             if dest == BluetoothAudioDestination::DualShock4Speaker {
                 mix_mono_inplace(&mut pcm_32k_512);
             }
@@ -1897,11 +2224,12 @@ fn run_ds4_output_loop(
                 for f in 0..4 {
                     let pcm_chunk = &pcm_32k_512
                         [f * DS4_SBC_FRAME_SAMPLES * 2..(f + 1) * DS4_SBC_FRAME_SAMPLES * 2];
-                    let dst_frame: &mut [u8; DS4_SBC_FRAME_BYTES] = (&mut sbc_4frames
+                    if let Ok(dst_frame) = (&mut sbc_4frames
                         [f * DS4_SBC_FRAME_BYTES..(f + 1) * DS4_SBC_FRAME_BYTES])
                         .try_into()
-                        .unwrap();
-                    let _ = enc.encode_stereo_f32(pcm_chunk, dst_frame);
+                    {
+                        let _ = enc.encode_stereo_f32(pcm_chunk, dst_frame);
+                    }
                 }
             }
 
@@ -1917,11 +2245,19 @@ fn run_ds4_output_loop(
             ) {
                 frame_num = frame_num.wrapping_add(4);
                 match hid_out.write_report_timed(&bt_sbc_rep[..len], Duration::from_millis(20)) {
-                    Ok(us) => latency_win.push(us),
+                    Ok(us) => {
+                        ds4_consecutive_write_errs = 0;
+                        latency_win.push(us);
+                    }
                     Err(e) if e.is_fatal_disconnect() => break,
                     Err(_) => {
                         dropped_tx = dropped_tx.saturating_add(1);
+                        ds4_consecutive_write_errs = ds4_consecutive_write_errs.saturating_add(1);
                         err_code = AudioErrorCode::HidWriteError;
+                        if ds4_consecutive_write_errs >= 4 {
+                            ds4_armed = false;
+                            ds4_consecutive_write_errs = 0;
+                        }
                     }
                 }
             }
@@ -1948,16 +2284,26 @@ fn run_ds4_output_loop(
             );
 
             // Wake early ONLY on `estop_wake` — NEVER on 250 Hz game rumble!
+            // On scheduling stalls, trim ONLY excess stale frames to target fill (no full silence wipe!).
             let stalled = active_pacer.wait_next_or_wake(Some(slot.wakes.estop_wake.0));
             if stalled {
-                if let Some(ring_arc) = cap.ring() {
-                    ring_arc.lock().clear();
+                let ring_empty = if let Some(ring_arc) = cap.ring() {
+                    let mut ring = ring_arc.lock();
+                    ring.trim_oldest_to(ds4_jitter.target_usize());
+                    ring.len_frames() == 0
+                } else {
+                    false
+                };
+                if ring_empty {
+                    cap.out_resampler.reset();
                 }
-                cap.out_resampler.reset();
             }
         } else {
             // Auto-disarm DS4 BT audio cleanly when transitioning ActiveAudioRt -> ActiveInput
             ds4_silent_ticks = 0;
+            ds4_consecutive_write_errs = 0;
+            ds4_prev_underrun = false;
+            ds4_jitter.reset();
             if ds4_armed {
                 let disarmed = Ds4AudioOverlay {
                     speaker_enabled: false,
@@ -2095,14 +2441,16 @@ fn run_ds4_output_loop(
                     hid_out.write_report_timed(&usb_rep, Duration::from_millis(25))
                 };
                 match write_res {
-                    Ok(us) => latency_win.push(us),
+                    Ok(us) => {
+                        latency_win.push(us);
+                        erm_engine.clear_latched_rumble();
+                        last_ctrl_state = Some(desired_ctrl);
+                        last_erm_lr = (erm_l, erm_r);
+                        last_erm_sent_at = Some(Instant::now());
+                    }
                     Err(e) if e.is_fatal_disconnect() => break,
                     Err(_) => dropped_tx = dropped_tx.saturating_add(1),
                 }
-                erm_engine.clear_latched_rumble();
-                last_ctrl_state = Some(desired_ctrl);
-                last_erm_lr = (erm_l, erm_r);
-                last_erm_sent_at = Some(Instant::now());
             }
 
             let usb_dest = if usb_audio_capable && !estop && effective_route != AudioRouteTarget::Off
@@ -2383,5 +2731,119 @@ mod tests {
             "post-stall pacer burst-fired too early: {:?}",
             t0.elapsed()
         );
+    }
+
+    #[test]
+    fn ds5_combined_delivers_dirty_leds_when_haptics_off_and_defers_only_bresenham_skip() {
+        // Core regression guard: when BT audio streams with mix_policy == Off, BassHapticsDsp
+        // emits AudioOnly0x35 on every tick. Dirty LEDs/triggers/route MUST promote to 0x36!
+        assert!(should_send_ds5_combined(
+            CadencePacketKind::AudioOnly0x35,
+            true,
+            false,
+            HapticsMixPolicy::Off,
+            0.85,
+            DualSenseCadenceMode::Cadence10667Us,
+        ));
+        assert!(should_send_ds5_combined(
+            CadencePacketKind::AudioOnly0x35,
+            true,
+            false,
+            HapticsMixPolicy::Off,
+            0.85,
+            DualSenseCadenceMode::Bresenham15Of16,
+        ));
+        assert!(should_send_ds5_combined(
+            CadencePacketKind::AudioOnly0x35,
+            true,
+            false,
+            HapticsMixPolicy::MixPreserveNative,
+            0.0,
+            DualSenseCadenceMode::Bresenham15Of16,
+        ));
+        // No dirty state + AudioOnly0x35 stays lightweight 0x35
+        assert!(!should_send_ds5_combined(
+            CadencePacketKind::AudioOnly0x35,
+            false,
+            false,
+            HapticsMixPolicy::Off,
+            0.85,
+            DualSenseCadenceMode::Cadence10667Us,
+        ));
+        // Active Bresenham 15:16 tick 16/16 defers non-E-STOP dirty by 1 tick (10 ms)
+        assert!(!should_send_ds5_combined(
+            CadencePacketKind::AudioOnly0x35,
+            true,
+            false,
+            HapticsMixPolicy::MixPreserveNative,
+            0.85,
+            DualSenseCadenceMode::Bresenham15Of16,
+        ));
+        // E-STOP overrides even Bresenham tick 16/16
+        assert!(should_send_ds5_combined(
+            CadencePacketKind::AudioOnly0x35,
+            true,
+            true,
+            HapticsMixPolicy::MixPreserveNative,
+            0.85,
+            DualSenseCadenceMode::Bresenham15Of16,
+        ));
+    }
+
+    #[test]
+    fn adaptive_jitter_target_steps_up_on_underruns_and_clamps() {
+        let mut j = AdaptiveJitterTarget::new(720.0, 1152.0, 96.0);
+        let t0 = Instant::now();
+        assert_eq!(j.target(), 720.0);
+        // Playback pauses (underruns followed by silence) must NEVER bump latency!
+        for pause_idx in 0..5 {
+            let base = t0 + Duration::from_millis(pause_idx * 100);
+            j.record_tick(true, false, base);
+            j.record_tick(true, false, base + Duration::from_millis(11));
+            j.record_tick(true, true, base + Duration::from_millis(40));
+            j.record_tick(false, false, base + Duration::from_millis(60));
+        }
+        assert_eq!(
+            j.target(),
+            720.0,
+            "audio pauses transitioning to silence must not ratchet jitter target"
+        );
+        // Single isolated mid-stream dropout (underrun followed by live audio) does not bump yet
+        let t1 = t0 + Duration::from_secs(1);
+        j.record_tick(true, false, t1);
+        j.record_tick(false, false, t1 + Duration::from_millis(11));
+        assert_eq!(j.target(), 720.0);
+        // Second confirmed mid-stream dropout within 5 s steps up +96 frames (+2 ms)
+        j.record_tick(true, false, t1 + Duration::from_millis(500));
+        j.record_tick(false, false, t1 + Duration::from_millis(511));
+        assert_eq!(j.target(), 816.0);
+        // Repeated confirmed dropouts clamp strictly at max_frames
+        for k in 2..20 {
+            let tk = t1 + Duration::from_millis(1000 + k * 50);
+            j.record_tick(true, false, tk);
+            j.record_tick(false, false, tk + Duration::from_millis(11));
+        }
+        assert_eq!(j.target(), 1152.0);
+    }
+
+    #[test]
+    fn underrun_fade_ramps_smoothly_out_and_back_in() {
+        let mut pcm = [1.0f32; 128 * 2];
+        let mut prev_underrun = false;
+        apply_underrun_fade(&mut pcm, 64, 128, &mut prev_underrun);
+        assert!(prev_underrun);
+        // Untouched lead stays 1.0, fade tail ramps down smoothly to 0.0, unwritten tail is 0.0
+        assert_eq!(pcm[0], 1.0);
+        assert!(pcm[40 * 2] < 1.0 && pcm[40 * 2] > 0.0);
+        assert_eq!(pcm[63 * 2], 0.0);
+        assert!(pcm[64 * 2..].iter().all(|&x| x == 0.0));
+
+        // First full recovery frame ramps smoothly from ~0.03 up to 1.0 and clears flag
+        let mut next = [1.0f32; 128 * 2];
+        apply_underrun_fade(&mut next, 128, 128, &mut prev_underrun);
+        assert!(!prev_underrun);
+        assert!(next[0] > 0.0 && next[0] < 0.05);
+        assert_eq!(next[31 * 2], 1.0);
+        assert_eq!(next[64 * 2], 1.0);
     }
 }

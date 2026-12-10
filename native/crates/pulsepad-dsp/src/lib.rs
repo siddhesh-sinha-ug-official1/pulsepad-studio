@@ -870,6 +870,18 @@ impl MicroAsrcController {
         self.current_ppm = 0.0;
     }
 
+    pub fn target_fill_frames(&self) -> f64 {
+        self.target_fill_frames
+    }
+
+    /// Smoothly retarget the ASRC equilibrium fill depth (used by the adaptive low-latency jitter
+    /// buffer to drop latency on healthy hosts and absorb DPC spikes without pitch glitches).
+    pub fn set_target_fill(&mut self, target_fill_frames: f64) {
+        if target_fill_frames.is_finite() && target_fill_frames >= 16.0 {
+            self.target_fill_frames = target_fill_frames;
+        }
+    }
+
     /// Update controller with current ring-buffer fill depth (stereo frames); returns adjusted ppm.
     /// Uses EWMA fill smoothing (`alpha = 0.05`), continuous $C^0$ proportional gain across `±6%`,
     /// frozen integral inside deadband (no deadband leak), and clamping anti-windup.

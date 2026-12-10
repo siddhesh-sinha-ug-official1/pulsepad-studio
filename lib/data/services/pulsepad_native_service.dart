@@ -407,15 +407,38 @@ class PulsePadNativeService implements PulsePadBackend {
     });
   }
 
+  Map<String, dynamic>? _decodeJsonMap(String? text) {
+    if (text == null || text.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(text);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (e) {
+      _lastError = 'Invalid native JSON map: $e';
+      return null;
+    }
+  }
+
+  List<dynamic>? _decodeJsonList(String? text) {
+    if (text == null || text.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(text);
+      return decoded is List<dynamic> ? decoded : null;
+    } catch (e) {
+      _lastError = 'Invalid native JSON list: $e';
+      return null;
+    }
+  }
+
   Future<List<BtCandidate>> _runBtQuery(bool activeInquiry) async {
     final text = await _invokeProbe({
       'op': 'query_bt_candidates',
       'active_inquiry': activeInquiry,
     });
-    if (text == null || text.isEmpty) return const [];
-    final decoded = jsonDecode(text) as List<dynamic>;
+    final decoded = _decodeJsonList(text);
+    if (decoded == null) return const [];
     return decoded
-        .map((e) => BtCandidate.fromJson(e as Map<String, dynamic>))
+        .whereType<Map<String, dynamic>>()
+        .map(BtCandidate.fromJson)
         .toList();
   }
 
@@ -428,24 +451,22 @@ class PulsePadNativeService implements PulsePadBackend {
 
   Future<AudioTopology> _runAudioTopo() async {
     final text = await _invokeProbe({'op': 'query_audio_topology'});
-    if (text == null || text.isEmpty) return AudioTopology.empty;
-    return AudioTopology.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    final map = _decodeJsonMap(text);
+    return map == null ? AudioTopology.empty : AudioTopology.fromJson(map);
   }
 
   @override
   Future<DriverEnvModel> queryDriverEnv() async {
     final text = await _invokeControl({'op': 'query_driver_env'});
-    if (text == null || text.isEmpty) return const DriverEnvModel();
-    return DriverEnvModel.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    final map = _decodeJsonMap(text);
+    return map == null ? const DriverEnvModel() : DriverEnvModel.fromJson(map);
   }
 
   @override
   Future<HidHideStatusModel?> hidhideWhitelistSelf() async {
     final text = await _invokeControl({'op': 'hidhide_whitelist_self'});
-    if (text == null || text.isEmpty) return null;
-    return HidHideStatusModel.fromJson(
-      jsonDecode(text) as Map<String, dynamic>,
-    );
+    final map = _decodeJsonMap(text);
+    return map == null ? null : HidHideStatusModel.fromJson(map);
   }
 
   @override
@@ -454,10 +475,8 @@ class PulsePadNativeService implements PulsePadBackend {
       'op': 'hidhide_set_active',
       'active': active,
     });
-    if (text == null || text.isEmpty) return null;
-    return HidHideStatusModel.fromJson(
-      jsonDecode(text) as Map<String, dynamic>,
-    );
+    final map = _decodeJsonMap(text);
+    return map == null ? null : HidHideStatusModel.fromJson(map);
   }
 
   @override
@@ -472,17 +491,17 @@ class PulsePadNativeService implements PulsePadBackend {
       'generation': generation,
       'cloaked': cloaked,
     });
-    if (text == null || text.isEmpty) return null;
-    return HidHideStatusModel.fromJson(
-      jsonDecode(text) as Map<String, dynamic>,
-    );
+    final map = _decodeJsonMap(text);
+    return map == null ? null : HidHideStatusModel.fromJson(map);
   }
 
   @override
   Future<ProfileStoreModel> getProfiles() async {
     final text = await _invokeControl({'op': 'profiles_get'});
-    if (text == null || text.isEmpty) return ProfileStoreModel.fallback();
-    return ProfileStoreModel.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    final map = _decodeJsonMap(text);
+    return map == null
+        ? ProfileStoreModel.fallback()
+        : ProfileStoreModel.fromJson(map);
   }
 
   @override
@@ -495,8 +514,8 @@ class PulsePadNativeService implements PulsePadBackend {
       'profile': profile.toRustJson(),
       'flush_now': flushNow,
     });
-    if (text == null || text.isEmpty) return null;
-    return ProfileStoreModel.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    final map = _decodeJsonMap(text);
+    return map == null ? null : ProfileStoreModel.fromJson(map);
   }
 
   @override
@@ -505,8 +524,8 @@ class PulsePadNativeService implements PulsePadBackend {
       'op': 'profile_set_active',
       'profile_id': profileId,
     });
-    if (text == null || text.isEmpty) return null;
-    return ProfileStoreModel.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    final map = _decodeJsonMap(text);
+    return map == null ? null : ProfileStoreModel.fromJson(map);
   }
 
   @override
@@ -521,8 +540,8 @@ class PulsePadNativeService implements PulsePadBackend {
       'generation': generation,
       'profile_id': profileId,
     });
-    if (text == null || text.isEmpty) return null;
-    return ProfileStoreModel.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    final map = _decodeJsonMap(text);
+    return map == null ? null : ProfileStoreModel.fromJson(map);
   }
 
   @override
@@ -531,8 +550,8 @@ class PulsePadNativeService implements PulsePadBackend {
       'op': 'profile_delete',
       'profile_id': profileId,
     });
-    if (text == null || text.isEmpty) return null;
-    return ProfileStoreModel.fromJson(jsonDecode(text) as Map<String, dynamic>);
+    final map = _decodeJsonMap(text);
+    return map == null ? null : ProfileStoreModel.fromJson(map);
   }
 
   @override
@@ -544,28 +563,26 @@ class PulsePadNativeService implements PulsePadBackend {
   @override
   Future<ComponentInventoryModel> queryComponents() async {
     final text = await _invokeControl({'op': 'components_query'});
-    if (text == null || text.isEmpty) return ComponentInventoryModel.empty;
-    return ComponentInventoryModel.fromJson(
-      jsonDecode(text) as Map<String, dynamic>,
-    );
+    final map = _decodeJsonMap(text);
+    return map == null
+        ? ComponentInventoryModel.empty
+        : ComponentInventoryModel.fromJson(map);
   }
 
   @override
   Future<ComponentTaskStatusModel?> checkComponentUpdates() async {
     final text = await _invokeControl({'op': 'components_check_updates'});
-    if (text == null || text.isEmpty) return null;
-    return ComponentTaskStatusModel.fromJson(
-      jsonDecode(text) as Map<String, dynamic>,
-    );
+    final map = _decodeJsonMap(text);
+    return map == null ? null : ComponentTaskStatusModel.fromJson(map);
   }
 
   @override
   Future<ComponentTaskStatusModel> queryComponentTaskStatus() async {
     final text = await _invokeControl({'op': 'components_task_status'});
-    if (text == null || text.isEmpty) return ComponentTaskStatusModel.idle;
-    return ComponentTaskStatusModel.fromJson(
-      jsonDecode(text) as Map<String, dynamic>,
-    );
+    final map = _decodeJsonMap(text);
+    return map == null
+        ? ComponentTaskStatusModel.idle
+        : ComponentTaskStatusModel.fromJson(map);
   }
 
   @override
@@ -576,10 +593,8 @@ class PulsePadNativeService implements PulsePadBackend {
       'op': 'components_install_or_update',
       'component': component.wireName,
     });
-    if (text == null || text.isEmpty) return null;
-    return ComponentTaskStatusModel.fromJson(
-      jsonDecode(text) as Map<String, dynamic>,
-    );
+    final map = _decodeJsonMap(text);
+    return map == null ? null : ComponentTaskStatusModel.fromJson(map);
   }
 
   @override
@@ -590,19 +605,15 @@ class PulsePadNativeService implements PulsePadBackend {
       'op': 'components_uninstall',
       'component': component.wireName,
     });
-    if (text == null || text.isEmpty) return null;
-    return ComponentTaskStatusModel.fromJson(
-      jsonDecode(text) as Map<String, dynamic>,
-    );
+    final map = _decodeJsonMap(text);
+    return map == null ? null : ComponentTaskStatusModel.fromJson(map);
   }
 
   @override
   Future<ComponentTaskStatusModel?> cancelComponentTask() async {
     final text = await _invokeControl({'op': 'components_cancel_task'});
-    if (text == null || text.isEmpty) return null;
-    return ComponentTaskStatusModel.fromJson(
-      jsonDecode(text) as Map<String, dynamic>,
-    );
+    final map = _decodeJsonMap(text);
+    return map == null ? null : ComponentTaskStatusModel.fromJson(map);
   }
 
   @override

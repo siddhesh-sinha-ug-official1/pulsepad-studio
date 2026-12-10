@@ -609,6 +609,8 @@ fn attach_sony_slot(
     *slot.profile.write() = Arc::clone(&active_prof);
     *slot.overrides.lock() = Default::default();
     slot.game_rumble_packed.store(0, Ordering::Relaxed);
+    slot.game_lightbar_packed.store(0, Ordering::Relaxed);
+    slot.game_lightbar_clear_seq.store(0, Ordering::Relaxed);
     slot.jack_headphones.store(false, Ordering::Relaxed);
     slot.dongle_reconnect_seq.store(0, Ordering::Relaxed);
     *slot.input_tel.lock() = Default::default();
@@ -644,7 +646,11 @@ fn attach_sony_slot(
     let in_thread = thread::Builder::new()
         .name(format!("pulsepad-slot{slot_idx}-in"))
         .spawn(move || {
-            slot_input::run_sony_input_worker(in_core, slot_idx, gen_id, hid_in, in_dsu, dsu_lane);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                slot_input::run_sony_input_worker(
+                    in_core, slot_idx, gen_id, hid_in, in_dsu, dsu_lane,
+                );
+            }));
         })
         .ok();
 
@@ -653,7 +659,11 @@ fn attach_sony_slot(
     let out_thread = thread::Builder::new()
         .name(format!("pulsepad-slot{slot_idx}-out"))
         .spawn(move || {
-            slot_output::run_sony_output_worker(out_core, slot_idx, gen_id, hid_out, cue_reader);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                slot_output::run_sony_output_worker(
+                    out_core, slot_idx, gen_id, hid_out, cue_reader,
+                );
+            }));
         })
         .ok();
 
@@ -689,6 +699,8 @@ fn attach_xbox_slot(
     *slot.profile.write() = Arc::clone(&active_prof);
     *slot.overrides.lock() = Default::default();
     slot.game_rumble_packed.store(0, Ordering::Relaxed);
+    slot.game_lightbar_packed.store(0, Ordering::Relaxed);
+    slot.game_lightbar_clear_seq.store(0, Ordering::Relaxed);
     slot.jack_headphones.store(false, Ordering::Relaxed);
     slot.dongle_reconnect_seq.store(0, Ordering::Relaxed);
     *slot.input_tel.lock() = Default::default();
@@ -720,7 +732,9 @@ fn attach_xbox_slot(
     let in_thread = thread::Builder::new()
         .name(format!("pulsepad-slot{slot_idx}-xbox-in"))
         .spawn(move || {
-            slot_input::run_xbox_input_worker(in_core, slot_idx, gen_id, xidx);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                slot_input::run_xbox_input_worker(in_core, slot_idx, gen_id, xidx);
+            }));
         })
         .ok();
 
@@ -728,7 +742,9 @@ fn attach_xbox_slot(
     let out_thread = thread::Builder::new()
         .name(format!("pulsepad-slot{slot_idx}-xbox-out"))
         .spawn(move || {
-            slot_output::run_xbox_output_worker(out_core, slot_idx, gen_id, xidx);
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                slot_output::run_xbox_output_worker(out_core, slot_idx, gen_id, xidx);
+            }));
         })
         .ok();
 

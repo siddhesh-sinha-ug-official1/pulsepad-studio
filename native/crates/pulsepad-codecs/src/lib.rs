@@ -837,4 +837,118 @@ mod tests {
         downmix_to_stereo_f32(&huge, 6, false, &mut out);
         assert_eq!(out, vec![1.0, 1.0]);
     }
+
+    #[test]
+    fn dualsense_opus_pipeline_preserves_true_stereo_channel_isolation() {
+        // Prove true L/R stereo separation (> 25 dB) through the exact DualSense BT headset path:
+        // WASAPI 2-ch float32 -> downmix_to_stereo_f32(mono_mirror=false) -> StereoCubicResampler(512->480)
+        // -> DualSenseOpusEncoder (48 kHz 2-ch 160 kbps CBR) -> OpusDecoder.
+        for left_only in [true, false] {
+            let mut enc = DualSenseOpusEncoder::new().expect("OpusEncoder init");
+            let mut dec = OpusDecoder::new(48_000, 2).expect("OpusDecoder init");
+            let mut resampler = StereoCubicResampler::new();
+            let mut stereo_in = Vec::with_capacity(512 * 2);
+            let mut pcm_480 = [0.0f32; DS5_OPUS_FRAME_SAMPLES * 2];
+            let mut opus_pkt = [0u8; DS5_OPUS_FRAME_BYTES];
+            let mut dec_pcm = [0.0f32; DS5_OPUS_FRAME_SAMPLES * 2];
+
+            let mut active_sq = 0.0f64;
+            let mut quiet_sq = 0.0f64;
+            let mut sample_count = 0usize;
+
+            for blk in 0..30usize {
+                let mut raw = [0.0f32; 512 * 2];
+                for i in 0..512 {
+                    let t = (blk * 512 + i) as f32 / 48_000.0;
+                    let tone = (2.0 * PI * 1_000.0 * t).sin() * 0.65;
+                    if left_only {
+                        raw[i * 2] = tone;
+                        raw[i * 2 + 1] = 0.0;
+                    } else {
+                        raw[i * 2] = 0.0;
+                        raw[i * 2 + 1] = tone;
+                    }
+                }
+                downmix_to_stereo_f32(&raw, 2, false, &mut stereo_in);
+                let (_c, w) = resampler.process(&stereo_in, 512.0 / 480.0, &mut pcm_480);
+                assert_eq!(w, DS5_OPUS_FRAME_SAMPLES);
+                enc.encode_stereo_f32(&pcm_480, &mut opus_pkt)
+                    .expect("stereo opus encode");
+                let n = dec
+                    .decode(&opus_pkt, DS5_OPUS_FRAME_SAMPLES, &mut dec_pcm)
+                    .expect("stereo opus decode");
+                assert_eq!(n, DS5_OPUS_FRAME_SAMPLES);
+
+                // Measure steady-state isolation after encoder/decoder warmup
+                if blk >= 8 {
+                    for s in 0..DS5_OPUS_FRAME_SAMPLES {
+                        let l = dec_pcm[s * 2] as f64;
+                        let r = dec_pcm[s * 2 + 1] as f64;
+                        if left_only {
+                            active_sq += l * l;
+                            quiet_sq += r * r;
+                        } else {
+                            active_sq += r * r;
+                            quiet_sq += l * l;
+                        }
+                        sample_count += 1;
+                    }
+                }
+            }
+
+            let active_rms = (active_sq / sample_count as f64).sqrt();
+            let quiet_rms = (quiet_sq / sample_count as f64).sqrt().max(1e-9);
+            let isolation_db = 20.0 * (active_rms / quiet_rms).log10();
+            assert!(
+                active_rms > 0.35,
+                "active channel too weak (left_only={left_only}, rms={active_rms})"
+            );
+            assert!(
+                isolation_db > 25.0,
+                "stereo separation failed (left_only={left_only}, isolation={isolation_db:.2} dB)"
+            );
+        }
+    }
+
+    #[test]
+    fn downmix_51_and_opus_preserves_surround_left_right_separation() {
+        let mut enc = DualSenseOpusEncoder::new().expect("OpusEncoder init");
+        let mut dec = OpusDecoder::new(48_000, 2).expect("OpusDecoder init");
+        let mut stereo = Vec::with_capacity(DS5_OPUS_FRAME_SAMPLES * 2);
+        let mut opus_pkt = [0u8; DS5_OPUS_FRAME_BYTES];
+        let mut dec_pcm = [0.0f32; DS5_OPUS_FRAME_SAMPLES * 2];
+
+        let mut l_sq = 0.0f64;
+        let mut r_sq = 0.0f64;
+        let mut count = 0usize;
+        for blk in 0..20usize {
+            let mut raw_51 = [0.0f32; DS5_OPUS_FRAME_SAMPLES * 6];
+            for i in 0..DS5_OPUS_FRAME_SAMPLES {
+                let t = (blk * DS5_OPUS_FRAME_SAMPLES + i) as f32 / 48_000.0;
+                let tone = (2.0 * PI * 800.0 * t).sin() * 0.7;
+                // Drive only Front-Left (ch 0) + Surround-Left (ch 4)
+                raw_51[i * 6] = tone;
+                raw_51[i * 6 + 4] = tone * 0.5;
+            }
+            downmix_to_stereo_f32(&raw_51, 6, false, &mut stereo);
+            enc.encode_stereo_f32(&stereo, &mut opus_pkt)
+                .expect("5.1 stereo opus encode");
+            dec.decode(&opus_pkt, DS5_OPUS_FRAME_SAMPLES, &mut dec_pcm)
+                .expect("5.1 stereo opus decode");
+            if blk >= 6 {
+                for s in 0..DS5_OPUS_FRAME_SAMPLES {
+                    l_sq += (dec_pcm[s * 2] as f64).powi(2);
+                    r_sq += (dec_pcm[s * 2 + 1] as f64).powi(2);
+                    count += 1;
+                }
+            }
+        }
+        let l_rms = (l_sq / count as f64).sqrt();
+        let r_rms = (r_sq / count as f64).sqrt().max(1e-9);
+        let iso_db = 20.0 * (l_rms / r_rms).log10();
+        assert!(
+            iso_db > 25.0,
+            "5.1 downmix -> Opus lost L/R isolation ({iso_db:.2} dB)"
+        );
+    }
 }

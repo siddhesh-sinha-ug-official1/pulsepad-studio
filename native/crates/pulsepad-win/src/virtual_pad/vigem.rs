@@ -588,6 +588,11 @@ fn ioctl_overlapped_timeout(
     };
     match res {
         Ok(()) => {
+            // Fast path: write-only submits (`out_len == 0`) that complete synchronously require
+            // zero extra GetOverlappedResult syscall on the 250-1000 Hz input hot path!
+            if out_len == 0 {
+                return Ok(0);
+            }
             unsafe { GetOverlappedResult(handle, &ov, &mut transferred, true) }
                 .map_err(|_| unsafe { GetLastError().0 })?;
             Ok(transferred)
@@ -647,6 +652,11 @@ fn ioctl_overlapped_abortable(
     };
     match res {
         Ok(()) => {
+            // Fast path: write-only submits (`out_len == 0`) that complete synchronously require
+            // zero extra GetOverlappedResult syscall on the 250-1000 Hz input hot path!
+            if out_len == 0 {
+                return Ok(0);
+            }
             unsafe { GetOverlappedResult(handle, &ov, &mut transferred, true) }
                 .map_err(|_| unsafe { GetLastError().0 })?;
             Ok(transferred)

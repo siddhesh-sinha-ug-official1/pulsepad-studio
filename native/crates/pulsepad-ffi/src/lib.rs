@@ -783,11 +783,14 @@ pub unsafe extern "C" fn pulsepad_emergency_stop(
     .unwrap_or(STATUS_INTERNAL_PANIC)
 }
 
-/// Lane 0 parameterless Emergency Stop for Win32 `WM_ENDSESSION` (`< 50 µs` return).
+/// Lane 0 parameterless Emergency Stop for Win32 `WM_ENDSESSION` and SEH (`< 50 µs` return,
+/// non-blocking `try_read` with zero `Arc` clone/drop so it can never deadlock or run teardown in SEH).
 #[unsafe(no_mangle)]
 pub extern "C" fn pulsepad_emergency_stop_active(active: u8) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
-        if let Some(handle) = lookup_active_engine() {
+        if let Some(guard) = ACTIVE_ENGINE.try_read()
+            && let Some((_, handle)) = guard.as_ref()
+        {
             handle.core.trigger_emergency_stop(active != 0);
         }
         STATUS_OK

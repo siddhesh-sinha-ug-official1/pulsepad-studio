@@ -3,7 +3,7 @@
 ; Zero Admin UAC prompt required; preserves %LOCALAPPDATA%\PulsePadStudio profiles across upgrades/uninstalls.
 
 #ifndef AppVersion
-  #define AppVersion "2.3.0"
+  #define AppVersion "2.3.1"
 #endif
 #ifndef StageDir
   #error "StageDir must be provided via /DStageDir=<path>"

@@ -108,7 +108,8 @@ Optional WHQL Drivers & Built-In Component Manager
 Settings, Diagnostics & Uninstall
 ---------------------------------
 - User profiles are saved in: %LOCALAPPDATA%\PulsePadStudio\profiles.json
-- Diagnostic CLI: .\pulsepad-hil.exe probe, .\pulsepad-hil.exe components, and .\pulsepad-hil.exe driver-probe
+- Local crash log (if a fault ever occurs): %LOCALAPPDATA%\PulsePadStudio\last_crash.log (review for personal paths/MACs before sharing)
+- Diagnostic CLI: .\pulsepad-hil.exe probe, .\pulsepad-hil.exe components, .\pulsepad-hil.exe driver-probe, and .\pulsepad-hil.exe lighting-verify
 - Uninstall: Use Devices & System -> Components, Drivers & Updates -> Uninstall App (Installed mode),
   Windows Settings -> Apps (Installer), or delete this folder (Portable).
   To remove saved profiles too, delete %LOCALAPPDATA%\PulsePadStudio.

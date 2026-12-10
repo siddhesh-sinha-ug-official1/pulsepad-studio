@@ -5,7 +5,9 @@ import 'package:pulsepad_studio/data/services/pulsepad_native_service.dart';
 import 'package:pulsepad_studio/domain/models/component_models.dart';
 import 'package:pulsepad_studio/domain/models/controller_models.dart';
 import 'package:pulsepad_studio/domain/models/profile_models.dart';
+import 'package:pulsepad_studio/main.dart' show sanitizeCrashLogText;
 import 'package:pulsepad_studio/ui/pulsepad_studio_app.dart';
+import 'package:pulsepad_studio/ui/widgets/studio_primitives.dart';
 
 class _FakeStudioBackend implements PulsePadBackend {
   _FakeStudioBackend({
@@ -369,7 +371,7 @@ class _FakeStudioBackend implements PulsePadBackend {
   @override
   Future<ComponentInventoryModel> queryComponents() async =>
       ComponentInventoryModel(
-        appVersion: '2.3.0',
+        appVersion: '2.3.1',
         installMode: ComponentInstallMode.installed,
         installDir: r'C:\Users\User\AppData\Local\Programs\PulsePad Studio',
         entries: [
@@ -379,8 +381,8 @@ class _FakeStudioBackend implements PulsePadBackend {
             publisher: 'Siddhesh Sinha',
             installed: true,
             installMode: ComponentInstallMode.installed,
-            installedVersion: '2.3.0',
-            latestVersion: appUpdateAvailable ? '2.4.0' : '2.3.0',
+            installedVersion: '2.3.1',
+            latestVersion: appUpdateAvailable ? '2.4.0' : '2.3.1',
             updateStatus: appUpdateAvailable
                 ? ComponentUpdateStatus.updateAvailable
                 : ComponentUpdateStatus.upToDate,
@@ -863,6 +865,77 @@ void main() {
       await tester.pumpAndSettle();
       expect(backend.installedComponents, [ComponentId.pulsepadStudio]);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'StudioSlider clamps non-finite and out-of-range values without crashing',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              children: [
+                StudioSlider(
+                  label: 'NaN Gain',
+                  value: double.nan,
+                  min: 0,
+                  max: 100,
+                  valueText: '0%',
+                  onChanged: (_) {},
+                ),
+                StudioSlider(
+                  label: 'Inf Gain',
+                  value: double.infinity,
+                  min: 10,
+                  max: 100,
+                  valueText: '10%',
+                  onChanged: (_) {},
+                ),
+                StudioSlider(
+                  label: 'Over Range',
+                  value: 250,
+                  min: 0,
+                  max: 100,
+                  valueText: '100%',
+                  onChanged: (_) {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final sliders = tester.widgetList<Slider>(find.byType(Slider)).toList();
+      expect(sliders.length, equals(3));
+      expect(sliders[0].value, equals(0.0));
+      expect(sliders[1].value, equals(10.0));
+      expect(sliders[2].value, equals(100.0));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'sanitizeCrashLogText redacts Windows/NT user paths and Bluetooth MACs across slash and case forms',
+    () {
+      const raw =
+          r'Error at C:\Users\Alex\AppData\Local\PulsePadStudio '
+          'uri=file:///c:/users/alex/file.txt '
+          r'json="C:\\Users\\Alex\\dir" '
+          r'nt=\Device\HarddiskVolume3\Users\Alex\pulsepad.exe '
+          'bt=02:00:00:11:22:33 key=MAC:020000112233 id=DEV_020000112233';
+      final clean = sanitizeCrashLogText(
+        raw,
+        userProfileOverride: r'C:\Users\Alex',
+      );
+      expect(clean.toLowerCase(), isNot(contains('alex')));
+      expect(clean, isNot(contains('02:00:00:11:22:33')));
+      expect(clean.toLowerCase(), isNot(contains('020000112233')));
+      expect(clean, contains('%USERPROFILE%'));
+      expect(clean, contains('XX:XX:XX:XX:XX:XX'));
+      expect(clean, contains('MAC:XXXXXXXXXXXX'));
+      expect(clean, contains('DEV_XXXXXXXXXXXX'));
     },
   );
 }

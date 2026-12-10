@@ -227,6 +227,9 @@ pub struct SlotSharedState {
     pub(crate) game_rumble_packed: AtomicU32,
     /// Packed `0x0100_0000 | (r << 16) | (g << 8) | b` ViGEm DS4 game lightbar RGB (`0` = none).
     pub(crate) game_lightbar_packed: AtomicU32,
+    /// Bumped whenever the user explicitly edits LEDs or switches profiles so `slot_input` clears
+    /// any stale latched Virtual DS4 game lightbar override immediately.
+    pub(crate) game_lightbar_clear_seq: AtomicU32,
     /// Packed `(charging_state << 8) | battery_percent` pushed wait-free by `slot_input`.
     pub(crate) battery_packed: AtomicU32,
     /// Live 3.5 mm headphone jack state pushed wait-free by `slot_input`.
@@ -249,6 +252,7 @@ impl SlotSharedState {
             overrides: Mutex::new(RuntimeOverrides::default()),
             game_rumble_packed: AtomicU32::new(0),
             game_lightbar_packed: AtomicU32::new(0),
+            game_lightbar_clear_seq: AtomicU32::new(0),
             battery_packed: AtomicU32::new(100),
             jack_headphones: AtomicBool::new(false),
             dongle_reconnect_seq: AtomicU32::new(0),
@@ -265,6 +269,7 @@ impl SlotSharedState {
         *self.overrides.lock() = RuntimeOverrides::default();
         self.game_rumble_packed.store(0, Ordering::Relaxed);
         self.game_lightbar_packed.store(0, Ordering::Relaxed);
+        self.game_lightbar_clear_seq.store(0, Ordering::Relaxed);
         self.battery_packed.store(100, Ordering::Relaxed);
         self.jack_headphones.store(false, Ordering::Relaxed);
         self.dongle_reconnect_seq.store(0, Ordering::Relaxed);
@@ -365,6 +370,7 @@ pub struct PulsePadEngineCore {
 impl PulsePadEngineCore {
     /// Start the multi-controller engine, running startup HidHide crash recovery and loading profiles.
     pub fn start() -> Result<Arc<Self>, String> {
+        crate::install_panic_logger_once();
         let os_build = windows_build_number();
         let proc_lb = supports_process_loopback();
         let (loaded_store, corrupt_recovered) = load_profile_store();
@@ -712,6 +718,8 @@ impl PulsePadEngineCore {
                 meta.active_profile_id = arc_prof.id.clone();
                 meta.active_profile_name = arc_prof.name.clone();
                 slot.overrides.lock().route_override = None;
+                slot.game_lightbar_packed.store(0, Ordering::Relaxed);
+                slot.game_lightbar_clear_seq.fetch_add(1, Ordering::Release);
                 slot.wakes.signal_both();
             }
         }
@@ -748,6 +756,8 @@ impl PulsePadEngineCore {
                 meta.active_profile_id = fallback.id.clone();
                 meta.active_profile_name = fallback.name.clone();
                 slot.overrides.lock().route_override = None;
+                slot.game_lightbar_packed.store(0, Ordering::Release);
+                slot.game_lightbar_clear_seq.fetch_add(1, Ordering::AcqRel);
                 slot.wakes.signal_both();
             }
         }
@@ -780,12 +790,19 @@ impl PulsePadEngineCore {
                 continue;
             }
             if meta.active_profile_id == profile_id || meta.active_profile_id.is_empty() {
-                let old_route = slot.profile.read().audio.route;
+                let (old_route, old_leds) = {
+                    let prev = slot.profile.read();
+                    (prev.audio.route, prev.leds)
+                };
                 *slot.profile.write() = Arc::clone(&arc_prof);
                 meta.active_profile_id = arc_prof.id.clone();
                 meta.active_profile_name = arc_prof.name.clone();
                 if old_route != arc_prof.audio.route {
                     slot.overrides.lock().route_override = None;
+                }
+                if old_leds != arc_prof.leds {
+                    slot.game_lightbar_packed.store(0, Ordering::Relaxed);
+                    slot.game_lightbar_clear_seq.fetch_add(1, Ordering::Release);
                 }
                 slot.wakes.signal_both();
             }
@@ -802,6 +819,8 @@ impl PulsePadEngineCore {
             meta.active_profile_id = profile.id.clone();
             meta.active_profile_name = profile.name.clone();
             slot.overrides.lock().route_override = None;
+            slot.game_lightbar_packed.store(0, Ordering::Relaxed);
+            slot.game_lightbar_clear_seq.fetch_add(1, Ordering::Release);
             slot.wakes.signal_both();
         }
     }

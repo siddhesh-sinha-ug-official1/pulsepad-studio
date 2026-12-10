@@ -13,7 +13,6 @@
 
 namespace {
 constexpr UINT_PTR kA11yShieldSubclassId = 0x50504131;  // 'PPA1'
-constexpr LONG kUiaRootObjectId = -25;                  // UiaRootObjectId
 constexpr int kMinLogicalWidth = 960;
 constexpr int kMinLogicalHeight = 640;
 
@@ -111,18 +110,18 @@ bool HasEnableAccessibilityFlag() noexcept {
 
 // Guards strictly the child `FLUTTERVIEW` HWND against the known Flutter 3.50.1
 // Windows engine access violation (`accessibility_bridge.cc`, 0xc0000005 null
-// AXNode dereference) when Windows 11 background UIA/IME probes query client
-// automation trees, while preserving top-level non-client Snap Layouts / titlebar UIA.
+// AXNode dereference) when Windows 11 background UIA/IME/game-overlay probes
+// query client or child automation trees, while preserving top-level non-client
+// Snap Layouts / titlebar UIA.
 LRESULT CALLBACK FlutterViewA11yShieldProc(HWND hwnd, UINT msg, WPARAM wparam,
                                            LPARAM lparam,
                                            UINT_PTR subclass_id,
                                            DWORD_PTR /*ref_data*/) noexcept {
   if (msg == WM_GETOBJECT) {
-    const LONG obj_id = static_cast<LONG>(lparam);
-    if (obj_id == static_cast<LONG>(OBJID_CLIENT) ||
-        obj_id == kUiaRootObjectId) {
-      return 0;
-    }
+    // Block ALL WM_GETOBJECT queries on the child FLUTTERVIEW (OBJID_CLIENT,
+    // UiaRootObjectId, OBJID_CARET, and positive child AXNode IDs) whenever
+    // --enable-accessibility was not explicitly requested.
+    return 0;
   }
   if (msg == WM_NCDESTROY) {
     ::RemoveWindowSubclass(hwnd, FlutterViewA11yShieldProc, subclass_id);
@@ -289,7 +288,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     return 0;
   }
 
-  if (flutter_controller_) {
+  // Never forward top-level WM_GETOBJECT into Flutter's Windows embedder while
+  // the accessibility shield is active; DefWindowProc still serves non-client
+  // titlebar / Snap Layouts UIA cleanly without awakening accessibility_bridge.cc.
+  if (flutter_controller_ &&
+      !(a11y_shield_installed_ && message == WM_GETOBJECT)) {
     std::optional<LRESULT> result =
         flutter_controller_->HandleTopLevelWindowProc(hwnd, message, wparam,
                                                       lparam);

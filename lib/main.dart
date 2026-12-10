@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
+
 import 'package:flutter/material.dart';
 import 'package:pulsepad_studio/data/ffi/pulsepad_abi.dart';
 import 'package:pulsepad_studio/data/services/pulsepad_native_service.dart';
@@ -8,9 +11,83 @@ import 'package:pulsepad_studio/ui/pulsepad_studio_app.dart';
 
 void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
+  _installLocalErrorGuards();
   final PulsePadBackend backend = _openBackendWithFallback();
   final initialNav = args.contains('--open-components') ? 3 : 0;
   runApp(PulsePadStudioApp(backend: backend, initialNavIndex: initialNav));
+}
+
+void _installLocalErrorGuards() {
+  FlutterError.onError = (FlutterErrorDetails details) {
+    _appendSanitizedCrashNote('flutter-error', details.exceptionAsString());
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    _appendSanitizedCrashNote('dart-async', error.toString());
+    return true;
+  };
+}
+
+final RegExp _winUsersPathRe = RegExp(
+  r'(?:[A-Za-z]:|\\Device\\HarddiskVolume\d+)(?:[/\\]{1,2})Users(?:[/\\]{1,2})[^/\\\s"<>|)]+',
+  caseSensitive: false,
+);
+final RegExp _colonMacRe = RegExp(
+  r'(?<![0-9A-Fa-f])[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}(?![0-9A-Fa-f])',
+);
+final RegExp _compactMacRe = RegExp(
+  r'\b(MAC:|DEV_)[0-9A-Fa-f]{12}\b',
+  caseSensitive: false,
+);
+
+/// Sanitize local crash diagnostics so Windows user profile paths (all slash/case forms,
+/// JSON escapes, and kernel NT volume paths) and Bluetooth MACs never leak into `last_crash.log`.
+String sanitizeCrashLogText(String raw, {String? userProfileOverride}) {
+  var clean = raw.replaceAll('\r', ' ').replaceAll('\n', ' ');
+  final userProfile = userProfileOverride ?? Platform.environment['USERPROFILE'];
+  if (userProfile != null && userProfile.isNotEmpty) {
+    final variants = <String>{
+      userProfile.replaceAll(r'\', r'\\'),
+      userProfile,
+      userProfile.replaceAll(r'\', '/'),
+    };
+    for (final v in variants) {
+      clean = clean.replaceAll(
+        RegExp(RegExp.escape(v), caseSensitive: false),
+        '%USERPROFILE%',
+      );
+    }
+  }
+  clean = clean.replaceAll(_winUsersPathRe, '%USERPROFILE%');
+  clean = clean.replaceAll(_colonMacRe, 'XX:XX:XX:XX:XX:XX');
+  clean = clean.replaceAllMapped(_compactMacRe, (m) {
+    final prefix = (m.group(1) ?? 'MAC:').toUpperCase();
+    return '${prefix}XXXXXXXXXXXX';
+  });
+  if (clean.length > 512) {
+    clean = '${clean.substring(0, 512)}...';
+  }
+  return clean;
+}
+
+void _appendSanitizedCrashNote(String source, String raw) {
+  try {
+    final localApp = Platform.environment['LOCALAPPDATA'];
+    if (localApp == null || localApp.isEmpty) return;
+    final dir = Directory('$localApp\\PulsePadStudio');
+    if (!dir.existsSync()) {
+      dir.createSync(recursive: true);
+    }
+    final file = File('${dir.path}\\last_crash.log');
+    final clean = sanitizeCrashLogText(raw);
+    final ts = DateTime.now().toUtc().toIso8601String();
+    final mode = file.existsSync() && file.lengthSync() > 32768
+        ? FileMode.write
+        : FileMode.append;
+    file.writeAsStringSync('[$ts] [$source] $clean\n', mode: mode);
+  } catch (_) {
+    // Best-effort offline diagnostics; never throw from an error handler.
+  }
 }
 
 PulsePadBackend _openBackendWithFallback() {

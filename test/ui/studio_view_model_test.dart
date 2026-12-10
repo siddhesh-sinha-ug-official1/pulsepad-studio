@@ -283,7 +283,7 @@ ControllerSlotSnapshot _makeSlot(
 }
 
 void main() {
-  group('StudioViewModel & TelemetryNotifier Invariants (v2.2)', () {
+  group('StudioViewModel & TelemetryNotifier Invariants (v2.3)', () {
     test('TelemetryNotifier scales cleanly across lifecycle and diagnostics states', () {
       final backend = _RecordingBackend();
       final vm = StudioViewModel(backend, startPolling: true);

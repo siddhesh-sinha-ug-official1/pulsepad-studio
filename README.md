@@ -161,9 +161,9 @@ PulsePad Studio implements strictly **1:1 controller input translation and hardw
 ## Key Capabilities
 
 - **8-Slot Resource-Bus Hub (`P1–P8`):** Scrollable `1..N` side-by-side cards across Controls, Audio & Haptics, Lighting, and Devices & System, with explicit OS bus tracking (`XInput X1–X4`, `Virtual DS4 DS1–DS8`, `NativeOnly`, uncapped `BT Audio 1..8` with per-pad link congestion detection, and 4 dynamic loopback Cemuhook DSU motion lanes).
-- **Wireless Audio & Tactile DSP:** Pure-Rust DualSense 48 kHz Opus CBR (`0x36`, verified `440.0 Hz`, `+26.3 dB` avg SNR, `100.0%` continuity, `0.85 ms` p50 write) and DualShock 4 32 kHz SBC (`0x17`) over Bluetooth, shared COM MTA WASAPI capture hub (Windows 11 Per-App Process Loopback or explicit device capture — zero VB-Cable), DC-blocked 48 kHz voice-coil bass haptics, and physics-calibrated ERM rumble for DS4/Xbox.
+- **Wireless Audio & Tactile DSP:** Pure-Rust true-stereo (`> 25 dB` L/R isolation) DualSense 48 kHz Opus CBR (`0x36`, verified `440.0 Hz`, `100.0%` continuity, `0.84 ms` p50 write) and DualShock 4 32 kHz SBC (`0x17`) over Bluetooth with MMCSS `"Pro Audio"` threads and adaptive low-latency jitter buffering, shared COM MTA WASAPI capture hub (Windows 11 Per-App Process Loopback or explicit device capture — zero VB-Cable), DC-blocked 48 kHz voice-coil bass haptics, and physics-calibrated ERM rumble for DS4/Xbox.
 - **Full Silicon Hardware Registers & Lightbar Engine:** All 11 DualSense adaptive trigger modes (including 10-zone resistance/vibration editors), unified lightbar effects (`Solid`, `Flash`, `Breathe`, `Rainbow`, `Battery Meter`, `Audio Reactive`) across DualSense & DS4, live game lightbar passthrough, silicon motor power reduction, voice-coil LPF, HD vs. Classic rumble, hardware mic preamp gain, and independent DS4 3.5 mm L/R headphone balance.
-- **Low-Overhead Desktop Engineering:** Wait-free ABI v4 snapshot (`3048 B`), toggleable Diagnostics drawer (`0%` UI cost when closed; measured `0.625%` foreground / `0.495%` minimized CPU with 2 live Bluetooth pads and `0.0 MB` minimized RAM drift), preemptive wait-free **E-STOP**, built-in Component Package Manager & verified in-place self-updater, and offline-by-default execution with zero telemetry.
+- **Low-Overhead Desktop Engineering:** Wait-free ABI v4 snapshot (`3048 B`), toggleable Diagnostics drawer (`0%` UI cost when closed; measured `0.234%` foreground / `0.052%` minimized CPU with live Bluetooth DualSense and `0.0 MB` minimized RAM drift), MMCSS `"Games"` low-latency input workers, preemptive wait-free **E-STOP**, built-in Component Package Manager & verified in-place self-updater, and offline-by-default execution with zero telemetry.
 
 ---
 
@@ -183,13 +183,13 @@ PulsePad Studio implements strictly **1:1 controller input translation and hardw
 # 1. Deterministic repository hygiene, PII & Rust/Dart SPDX license gate
 python scripts/check_repo_hygiene.py
 
-# 2. Rust static analysis, workspace unit tests (90 tests across 7 crates) & native Release binaries
+# 2. Rust static analysis, workspace unit tests (98 tests across 7 crates) & native Release binaries
 cd native
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo build --locked --release --package pulsepad-ffi --package pulsepad-hil
 
-# 3. Flutter locked dependencies, static analysis, full test suite (27 tests) & Windows Release build
+# 3. Flutter locked dependencies, static analysis, full test suite (29 tests) & Windows Release build
 cd ..
 flutter pub get --enforce-lockfile
 dart analyze --fatal-warnings
@@ -205,7 +205,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package_windows_re
 ## Troubleshooting & Reporting Bugs
 
 - **Missing `VCRUNTIME140.dll` or `MSVCP140.dll`:** Install the official [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) (requires Admin UAC).
-- **Diagnostic CLI (`pulsepad-hil.exe`):** Every release bundles `pulsepad-hil.exe`, a standalone hardware and driver diagnostic CLI (`probe` is strictly read-only; `driver-probe` briefly verifies neutral virtual ViGEmBus devices and inspects HidHide read-only). Run the commands matching your install method:
+- **Local Crash Log:** If PulsePad Studio ever encounters an unexpected Win32, Rust, or Flutter fault, it disarms hardware via atomic `E-STOP` and appends a local fault record (capped at 32 KiB) to `%LOCALAPPDATA%\PulsePadStudio\last_crash.log`. Review it for privacy before attaching it to a public bug report.
+- **Diagnostic CLI (`pulsepad-hil.exe`):** Every release bundles `pulsepad-hil.exe`, a standalone hardware and driver diagnostic CLI (`probe` is strictly read-only; `driver-probe` briefly verifies neutral virtual ViGEmBus devices and inspects HidHide read-only; `lighting-verify` verifies live DualSense BT `0x36` LED/trigger register actuation). Run the commands matching your install method:
 
 ```powershell
 # If installed via Windows Installer:
@@ -219,7 +220,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package_windows_re
 .\pulsepad-hil.exe driver-probe
 ```
 
-> **Privacy Reminder Before Pasting Logs:** Before attaching CLI output to a public GitHub issue, redact your Windows username in file paths (e.g., `C:\Users\Alex\...` -> `C:\Users\<USER>\...`) and replace real Bluetooth MAC addresses (e.g., `AA:BB:CC:DD:EE:FF` -> `XX:XX:XX:XX:XX:XX`).
+> **Privacy Reminder Before Pasting Logs:** Before attaching CLI output or `%LOCALAPPDATA%\PulsePadStudio\last_crash.log` to a public GitHub issue, review and redact any Windows username in file paths (e.g., `C:\Users\Alex\...` -> `C:\Users\<USER>\...`) and replace real Bluetooth MAC addresses (e.g., `AA:BB:CC:DD:EE:FF` -> `XX:XX:XX:XX:XX:XX`).
 
 ---
 

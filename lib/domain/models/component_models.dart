@@ -158,7 +158,7 @@ class ComponentEntryModel {
 
 class ComponentInventoryModel {
   const ComponentInventoryModel({
-    this.appVersion = '2.3.0',
+    this.appVersion = '2.3.1',
     this.installMode = ComponentInstallMode.portable,
     this.installDir = '',
     this.lastCheckedUnixS,
@@ -196,7 +196,7 @@ class ComponentInventoryModel {
   factory ComponentInventoryModel.fromJson(Map<String, dynamic> j) {
     final rawEntries = (j['entries'] as List<dynamic>?) ?? const [];
     return ComponentInventoryModel(
-      appVersion: (j['app_version'] as String?) ?? '2.3.0',
+      appVersion: (j['app_version'] as String?) ?? '2.3.1',
       installMode: ComponentInstallMode.fromWire(j['install_mode'] as String?),
       installDir: (j['install_dir'] as String?) ?? '',
       lastCheckedUnixS: (j['last_checked_unix_s'] as num?)?.toInt(),

@@ -211,6 +211,11 @@ impl VirtualGamepadSession {
         }
     }
 
+    /// Clear any latched Virtual DS4 game lightbar color so an explicit user LED edit takes effect immediately.
+    pub fn clear_game_lightbar(&self) {
+        self.feedback.clear_lightbar();
+    }
+
     pub fn unplug(&mut self) {
         let old = std::mem::replace(&mut self.target, ActiveTarget::Off);
         match old {

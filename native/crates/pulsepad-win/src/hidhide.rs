@@ -930,7 +930,10 @@ pub fn dos_path_to_nt_path(dos_path: &str) -> Result<String, String> {
     if bytes.len() < 3 || bytes[1] != b':' {
         return Err(format!("Expected drive-qualified path, got: {cleaned}"));
     }
-    let drive = format!("{}:", cleaned.chars().next().unwrap());
+    let Some(first_ch) = cleaned.chars().next() else {
+        return Err(format!("Expected drive-qualified path, got: {cleaned}"));
+    };
+    let drive = format!("{first_ch}:");
     let wide_drive: Vec<u16> = drive.encode_utf16().chain(std::iter::once(0)).collect();
     let mut target = vec![0u16; 512];
     let len = unsafe { QueryDosDeviceW(PCWSTR(wide_drive.as_ptr()), Some(&mut target)) };

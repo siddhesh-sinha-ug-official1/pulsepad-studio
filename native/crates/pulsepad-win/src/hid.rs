@@ -27,7 +27,8 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows::Win32::Devices::HumanInterfaceDevice::{
     HIDD_ATTRIBUTES, HIDP_CAPS, HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetFeature,
-    HidD_GetHidGuid, HidD_GetPreparsedData, HidP_GetCaps, PHIDP_PREPARSED_DATA,
+    HidD_GetHidGuid, HidD_GetPreparsedData, HidD_SetNumInputBuffers, HidP_GetCaps,
+    PHIDP_PREPARSED_DATA,
 };
 use windows::Win32::Devices::Properties::{
     DEVPKEY_Device_ContainerId, DEVPROP_TYPE_GUID, DEVPROPTYPE,
@@ -805,6 +806,12 @@ impl OverlappedHidHandle {
             return Err("CreateFileW returned INVALID_HANDLE_VALUE".into());
         }
 
+        // Bound the kernel HID input ring to 8 reports (instead of Windows' default 32) on read
+        // handles so transient scheduling spikes cannot accumulate multi-frame stale input queues.
+        if (access & GENERIC_READ.0) != 0 {
+            let _ = unsafe { HidD_SetNumInputBuffers(handle, 8) };
+        }
+
         let read_event = match unsafe { CreateEventW(None, true, false, None) } {
             Ok(ev) => ev,
             Err(e) => {
@@ -1005,7 +1012,13 @@ impl OverlappedHidHandle {
                 } else {
                     let _ = unsafe { CancelIoEx(self.handle, Some(&ov)) };
                     let mut drained = 0u32;
-                    let _ = unsafe { GetOverlappedResult(self.handle, &ov, &mut drained, true) };
+                    // If the HID write IRP completed right before CancelIoEx took effect, preserve
+                    // the real completion instead of falsely reporting a dropped TX timeout!
+                    if unsafe { GetOverlappedResult(self.handle, &ov, &mut drained, true) }.is_ok()
+                        && drained > 0
+                    {
+                        return Ok(start.elapsed().as_micros() as u32);
+                    }
                     Err(HidIoError::Timeout)
                 }
             }

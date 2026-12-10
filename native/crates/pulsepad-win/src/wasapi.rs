@@ -156,6 +156,18 @@ impl PcmRing {
         self.head_seq = self.head_seq.wrapping_add(take as u64);
     }
 
+    /// Drop strictly the oldest excess frames so at most `max_keep_frames` freshest stereo frames
+    /// remain buffered (preserving continuous audio & `stream_gen` instead of wiping the ring to
+    /// silence on transient OS scheduling stalls or initial startup bursts).
+    pub fn trim_oldest_to(&mut self, max_keep_frames: usize) -> usize {
+        if self.len <= max_keep_frames {
+            return 0;
+        }
+        let drop_frames = self.len - max_keep_frames;
+        self.consume_frames(drop_frames);
+        drop_frames
+    }
+
     /// Advance `read_pos` relative to a prior `peek_with_cursor`, accounting for any frames already
     /// dropped by overflow and ignoring stale consumes after `clear()`.
     pub fn consume_with_cursor(&mut self, expected_gen: u64, peeked_head_seq: u64, consumed: usize) {
@@ -770,19 +782,22 @@ impl WasapiLoopbackHandle {
         let handle = thread::Builder::new()
             .name("pulsepad-wasapi-cap".into())
             .spawn(move || {
+                let _mmcss = crate::MmcssGuard::enter_pro_audio();
                 let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
                 let need_uninit = hr.is_ok();
-                run_capture_supervisor(
-                    use_process_loopback,
-                    target_pid,
-                    endpoint_id.as_deref(),
-                    &blk_c,
-                    global_active_mirrors.as_deref(),
-                    &run_c,
-                    &err_c,
-                    &sil_c,
-                    &subscribers,
-                );
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_capture_supervisor(
+                        use_process_loopback,
+                        target_pid,
+                        endpoint_id.as_deref(),
+                        &blk_c,
+                        global_active_mirrors.as_deref(),
+                        &run_c,
+                        &err_c,
+                        &sil_c,
+                        &subscribers,
+                    );
+                }));
                 if need_uninit {
                     unsafe { CoUninitialize() };
                 }
@@ -1075,6 +1090,28 @@ fn fanout_push_interleaved(subscribers: &CaptureSubscriberMap, stereo_48k: &[f32
     }
 }
 
+/// Push idle silence ONLY up to `max_fill_frames` per subscriber so genuine audio pauses keep
+/// downstream codecs fed without piling up excess stale silence latency when playback resumes.
+fn fanout_push_silence_bounded(
+    subscribers: &CaptureSubscriberMap,
+    silence_48k: &[f32],
+    max_fill_frames: usize,
+) {
+    let want_frames = silence_48k.len() / 2;
+    if want_frames == 0 {
+        return;
+    }
+    let subs = subscribers.lock();
+    for (_, ring) in subs.iter() {
+        let mut g = ring.lock();
+        let cur = g.len_frames();
+        if cur < max_fill_frames {
+            let push_frames = want_frames.min(max_fill_frames - cur);
+            g.push_interleaved(&silence_48k[..push_frames * 2]);
+        }
+    }
+}
+
 fn fanout_clear(subscribers: &CaptureSubscriberMap) {
     let subs = subscribers.lock();
     for (_, ring) in subs.iter() {
@@ -1200,6 +1237,7 @@ fn run_capture_once(
     unsafe {
         let mut bound_endpoint_id = String::new();
         let following_default = !use_process_loopback && endpoint_id.is_none_or(|s| s.is_empty());
+        let mut cached_enumerator: Option<IMMDeviceEnumerator> = None;
 
         let (audio_client, sample_rate, channels, encoding) = if use_process_loopback {
             if self_pid_feedback_blocked(true, target_pid, blocked_render_id, global_active_mirrors)
@@ -1262,6 +1300,7 @@ fn run_capture_once(
                     .unwrap_or_default();
                 dev
             };
+            cached_enumerator = Some(enumerator);
 
             // Hard global feedback-loop gate BEFORE opening capture stream!
             if endpoint_matches_blocked(&bound_endpoint_id, blocked_render_id, global_active_mirrors)
@@ -1280,19 +1319,38 @@ fn run_capture_once(
                 return CaptureLoopExit::Error(AudioErrorCode::InitFailed);
             };
 
-            if client
-                .Initialize(
-                    AUDCLNT_SHAREMODE_SHARED,
-                    AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                    200_000, // 20 ms
-                    0,
-                    mix_ptr,
-                    None,
-                )
-                .is_err()
+            // Request the minimum shared-mode WASAPI engine buffer (`0` => native 10 ms period)
+            // for lowest end-to-end audio latency. Per MSDN `IAudioClient::Initialize`, if the
+            // first attempt fails we MUST release and re-activate a fresh `IAudioClient` instance
+            // before retrying with the 20 ms fallback buffer.
+            let init_flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK;
+            let client = if client
+                .Initialize(AUDCLNT_SHAREMODE_SHARED, init_flags, 0, 0, mix_ptr, None)
+                .is_ok()
             {
-                return CaptureLoopExit::Error(AudioErrorCode::InitFailed);
-            }
+                client
+            } else {
+                drop(client);
+                let Ok(retry_client): WinResult<IAudioClient> =
+                    device.Activate(CLSCTX_ALL, None)
+                else {
+                    return CaptureLoopExit::Error(AudioErrorCode::EndpointLost);
+                };
+                if retry_client
+                    .Initialize(
+                        AUDCLNT_SHAREMODE_SHARED,
+                        init_flags,
+                        200_000,
+                        0,
+                        mix_ptr,
+                        None,
+                    )
+                    .is_err()
+                {
+                    return CaptureLoopExit::Error(AudioErrorCode::InitFailed);
+                }
+                retry_client
+            };
             (client, sr, ch, enc)
         };
 
@@ -1348,11 +1406,7 @@ fn run_capture_once(
                         break;
                     }
                     if following_default
-                        && let Ok(enumerator) = CoCreateInstance::<_, IMMDeviceEnumerator>(
-                            &MMDeviceEnumerator,
-                            None,
-                            CLSCTX_ALL,
-                        )
+                        && let Some(enumerator) = cached_enumerator.as_ref()
                         && let Ok(cur_dev) = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)
                         && let Ok(cur_pw) = cur_dev.GetId()
                     {
@@ -1365,18 +1419,34 @@ fn run_capture_once(
                 }
             }
 
-            let wait = WaitForSingleObject(event.0, 12);
+            // Use a 40 ms event wait (instead of 12 ms) so normal 10-25 ms Windows audio engine
+            // jitter under heavy DX12 gameplay NEVER injects false silence packets mid-audio!
+            let wait = WaitForSingleObject(event.0, 40);
             if wait == WAIT_TIMEOUT {
-                // Push EXACT elapsed wall-clock silence frames (never an unpaced 10 ms / 12 ms ratio!)
-                // and mark `is_silent = true` so downstream ASRC freezes cleanly during pauses.
-                let elapsed_frames = ((last_push_at.elapsed().as_secs_f64()
-                    * (CANONICAL_AUDIO_SR as f64))
-                    .round() as usize)
-                    .clamp(48, 960);
-                last_push_at = Instant::now();
-                is_silent.store(true, Ordering::Relaxed);
-                fanout_push_interleaved(subscribers, &silence_48k[..elapsed_frames * 2]);
-                continue;
+                // Always check whether a real WASAPI packet arrived OR the endpoint was invalidated
+                // (e.g. `AUDCLNT_E_DEVICE_INVALIDATED`) before declaring the stream silent/idle.
+                match capture.GetNextPacketSize() {
+                    Ok(0) => {
+                        let elapsed_frames = ((last_push_at.elapsed().as_secs_f64()
+                            * (CANONICAL_AUDIO_SR as f64))
+                            .round() as usize)
+                            .clamp(48, 960);
+                        last_push_at = Instant::now();
+                        is_silent.store(true, Ordering::Relaxed);
+                        // Cap synthetic silence fill at 960 frames (20 ms) so resuming playback has zero lag!
+                        fanout_push_silence_bounded(
+                            subscribers,
+                            &silence_48k[..elapsed_frames * 2],
+                            960,
+                        );
+                        continue;
+                    }
+                    Ok(_) => {}
+                    Err(_) => {
+                        exit_reason = CaptureLoopExit::Error(AudioErrorCode::EndpointLost);
+                        break;
+                    }
+                }
             }
             let mut inner_err = false;
             while running.load(Ordering::Relaxed) {
@@ -1515,9 +1585,19 @@ impl WasapiRenderHandle {
             .name("pulsepad-usb-mirror".into())
             .spawn(move || {
                 let _alive_guard = AliveResetGuard(alive_c);
+                let _mmcss = crate::MmcssGuard::enter_pro_audio();
                 let hr = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
                 let need_uninit = hr.is_ok();
-                run_usb_render_loop(&endpoint_id, &ring, &is_silent, &cfg_c, &run_c, &emergency_stop);
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_usb_render_loop(
+                        &endpoint_id,
+                        &ring,
+                        &is_silent,
+                        &cfg_c,
+                        &run_c,
+                        &emergency_stop,
+                    );
+                }));
                 if need_uninit {
                     unsafe { CoUninitialize() };
                 }
@@ -1588,19 +1668,41 @@ fn run_usb_render_loop(
         if encoding != SampleEncoding::Float32 || (render_ch != 2 && render_ch != 4) {
             return;
         }
-        if client
+        // Request minimum shared-mode render period (`0` => ~10 ms). Per MSDN, release and
+        // re-activate a fresh `IAudioClient` instance before retrying the 20 ms fallback.
+        let client = if client
             .Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
                 AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                200_000, // 20 ms
+                0,
                 0,
                 mix_ptr,
                 None,
             )
-            .is_err()
+            .is_ok()
         {
-            return;
-        }
+            client
+        } else {
+            drop(client);
+            let Ok(retry_client): WinResult<IAudioClient> = device.Activate(CLSCTX_ALL, None)
+            else {
+                return;
+            };
+            if retry_client
+                .Initialize(
+                    AUDCLNT_SHAREMODE_SHARED,
+                    AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                    200_000,
+                    0,
+                    mix_ptr,
+                    None,
+                )
+                .is_err()
+            {
+                return;
+            }
+            retry_client
+        };
         let Ok(buf_frames) = client.GetBufferSize() else {
             return;
         };
@@ -1620,7 +1722,7 @@ fn run_usb_render_loop(
 
         let mut dsp = BassHapticsDsp::new(render_sr as f32);
         let mut resampler = StereoCubicResampler::new();
-        let mut asrc = MicroAsrcController::new(1152.0, 250.0);
+        let mut asrc = MicroAsrcController::new(720.0, 250.0);
         let mut pcm_48k = vec![0.0f32; 2048 * 2];
         let mut hap_out = vec![0.0f32; 2048 * 2];
         let mut out_stereo = vec![0.0f32; 2048 * 2];
@@ -1652,7 +1754,10 @@ fn run_usb_render_loop(
             let base_step = (CANONICAL_AUDIO_SR as f64) / (render_sr as f64);
             let want_48k = ((((avail as f64) * base_step).ceil() as usize) + 12).min(2048);
             let (fill, peeked, sgen, head) = {
-                let g = ring.lock();
+                let mut g = ring.lock();
+                if g.len_frames() > 1680 {
+                    g.trim_oldest_to(720);
+                }
                 let fill = g.len_frames();
                 let (p, s, h) = g.peek_with_cursor(&mut pcm_48k[..want_48k * 2]);
                 (fill, p, s, h)
@@ -1957,5 +2062,28 @@ mod tests {
         assert!(is_target_pid_alive(std::process::id()));
         assert!(!is_target_pid_alive(0));
         assert!(!is_target_pid_alive(u32::MAX - 3));
+    }
+
+    #[test]
+    fn pcm_ring_trim_oldest_to_preserves_freshest_audio_without_wipe() {
+        let mut ring = PcmRing::new();
+        let block: Vec<f32> = (0..1800).flat_map(|i| [i as f32, -(i as f32)]).collect();
+        ring.push_interleaved(&block);
+        let gen_before = ring.stream_gen;
+
+        // Trimming 1800 -> 720 drops oldest 1080 frames and retains freshest 720 continuous frames!
+        assert_eq!(ring.trim_oldest_to(720), 1080);
+        assert_eq!(ring.len_frames(), 720);
+        assert_eq!(ring.stream_gen, gen_before);
+        let mut head = [0.0f32; 4];
+        assert_eq!(ring.peek_interleaved(&mut head), 2);
+        assert_eq!(head[0], 1080.0);
+        assert_eq!(head[1], -1080.0);
+        assert_eq!(head[2], 1081.0);
+        assert_eq!(head[3], -1081.0);
+
+        // Trimming when already <= target is a no-op
+        assert_eq!(ring.trim_oldest_to(720), 0);
+        assert_eq!(ring.len_frames(), 720);
     }
 }

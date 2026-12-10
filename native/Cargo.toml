@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/pulsepad-core",
+    "crates/pulsepad-protocol",
+    "crates/pulsepad-codecs",
+    "crates/pulsepad-dsp",
+    "crates/pulsepad-win",
+    "crates/pulsepad-ffi",
+    "crates/pulsepad-hil",
+]
+
+[workspace.package]
+version = "2.2.0"
+edition = "2024"
+license-file = "../LICENSE"
+publish = false
+
+[workspace.dependencies]
+crc32fast = "1.5.6"
+zeroize = { version = "1.9.2", features = ["derive"] }
+crossbeam-channel = "0.5.17"
+parking_lot = "0.13.0"
+thiserror = "2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rusty-opus = "1.2.1"
+bt-classic-sbc = "0.0.5"
+windows = "0.62.2"
+windows-core = "0.62.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = false

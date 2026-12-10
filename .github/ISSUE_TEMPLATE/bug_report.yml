@@ -1,0 +1,78 @@
+name: Bug Report
+description: Report a controller, audio/haptics, driver, or UI issue in PulsePad Studio.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Before submitting, please redact any personal Windows username (for example, `C:\Users\Alex\...` -> `C:\Users\<USER>\...`) and real Bluetooth MAC addresses (`AA:BB:CC:DD:EE:FF` -> `XX:XX:XX:XX:XX:XX`) from diagnostic output.
+
+  - type: input
+    id: version
+    attributes:
+      label: PulsePad Studio Version & Install Method
+      description: Release version and whether you used Setup.exe, Portable Zip, or built from source.
+      placeholder: "v2.2.0 — Windows Installer (Setup.exe)"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Windows Version & Build
+      description: Run `winver` or check `pulsepad-hil.exe probe`.
+      placeholder: "Windows 11 24H2 (Build 26100) x64"
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: Controller Model(s) & Connection Type
+      description: List all connected controllers and whether they use Bluetooth, USB, or Wireless Adapter.
+      placeholder: "DualSense (Bluetooth) + DualShock 4 v2 (USB)"
+    validations:
+      required: true
+
+  - type: input
+    id: drivers
+    attributes:
+      label: Optional Drivers Installed (ViGEmBus / HidHide) & Competing Software
+      description: State ViGEmBus / HidHide versions (or "None / NativeOnly") and whether Steam Input or another remapper is active.
+      placeholder: "ViGEmBus v1.22.0, HidHide v1.5.230.0, Steam Input disabled"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce & Expected vs. Actual Behavior
+      description: Clear numbered steps so we can reproduce the issue.
+      placeholder: |
+        1. Connect DualSense via Bluetooth
+        2. Open Audio & Haptics -> ...
+        Expected: ...
+        Actual: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Sanitized Diagnostic Output (Optional but Helpful)
+      description: |
+        Run from PowerShell (Installer: `& "$env:LOCALAPPDATA\Programs\PulsePad Studio\pulsepad-hil.exe" probe` and `driver-probe`; Portable: `.\pulsepad-hil.exe probe` and `driver-probe`). Remember to redact your username and Bluetooth MAC addresses!
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: policy
+    attributes:
+      label: Scope & Privacy Confirmation
+      options:
+        - label: I redacted my Windows username paths and real Bluetooth MAC addresses from pasted logs.
+          required: true
+        - label: I confirm this report is about supported controller/app functionality, not macros, rapid-fire, or anti-cheat bypasses.
+          required: true

@@ -1,0 +1,15 @@
+[package]
+name = "pulsepad-hil"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+pulsepad-core = { path = "../pulsepad-core" }
+pulsepad-protocol = { path = "../pulsepad-protocol" }
+pulsepad-codecs = { path = "../pulsepad-codecs" }
+pulsepad-dsp = { path = "../pulsepad-dsp" }
+pulsepad-win = { path = "../pulsepad-win" }
+parking_lot.workspace = true
+zeroize.workspace = true

@@ -1,0 +1,127 @@
+name: Windows CI & Release Bundle
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Windows x64 Rust + Flutter CI
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Rust stable (MSVC x64)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Cache Rust workspace artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: native -> target
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Repository Hygiene, PII & SPDX License Gate
+        run: python scripts/check_repo_hygiene.py
+
+      - name: Rust Clippy (-D warnings)
+        working-directory: native
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Rust Workspace Unit Tests
+        working-directory: native
+        run: cargo test --locked --workspace
+
+      - name: Build Native Release Binaries (pulsepad_engine.dll & pulsepad-hil.exe)
+        working-directory: native
+        run: cargo build --locked --release --package pulsepad-ffi --package pulsepad-hil
+
+      - name: Ensure unzip is Available for Flutter Setup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command unzip -ErrorAction SilentlyContinue)) {
+            $gitUsrBin = 'C:\Program Files\Git\usr\bin'
+            if (Test-Path (Join-Path $gitUsrBin 'unzip.exe')) {
+              Add-Content -Path $env:GITHUB_PATH -Value $gitUsrBin
+            } else {
+              choco install unzip -y --no-progress
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            }
+          }
+
+      - name: Setup Flutter SDK (3.50.1)
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: "3.50.1"
+          channel: stable
+          cache: true
+
+      - name: Disable Flutter Analytics
+        run: flutter config --no-analytics
+
+      - name: Fetch Locked Flutter Dependencies
+        run: flutter pub get --enforce-lockfile
+
+      - name: Dart Static Analysis (--fatal-warnings)
+        run: dart analyze --fatal-warnings
+
+      - name: Flutter Domain, Live FFI ABI v4 & Multi-Viewport UI Tests
+        run: flutter test --reporter expanded
+
+      - name: Build Windows x64 Release Bundle
+        run: flutter build windows --release
+
+      - name: Ensure Inno Setup 6 is Available
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidates = @(
+            (Get-Command 'iscc.exe' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1),
+            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+            (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+          ) | Where-Object { $_ -and (Test-Path $_) }
+          if (-not $candidates) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Package Portable Zip, Windows Installer & SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:RUNNER_TEMP "pulsepad-ci-artifacts"
+          pwsh -NoProfile -ExecutionPolicy Bypass -File "$PWD\scripts\package_windows_release.ps1" -OutputDir $stage -RequireInstaller
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows Release Artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pulsepad-studio-windows-x64
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/pulsepad-ci-artifacts/PulsePad-Studio-Windows-x64.zip
+            ${{ runner.temp }}/pulsepad-ci-artifacts/PulsePad-Studio-Windows-x64-Setup.exe
+            ${{ runner.temp }}/pulsepad-ci-artifacts/SHA256SUMS.txt
+          retention-days: 14

@@ -1,0 +1,31 @@
+Copyright (c) 2026 Siddhesh Sinha. All rights reserved.
+
+NO LICENSE GRANTED
+
+This software, its source code, documentation, artwork, icons, and compiled
+binaries (collectively, the "Software") are proprietary and protected by
+copyright law. All rights are strictly reserved by the copyright holder.
+
+No license or permission of any kind is granted—whether expressly, by
+implication, or by estoppel—to use, run, copy, download, install, modify,
+adapt, translate, merge, publish, distribute, mirror, sublicense, sell,
+compile, or create derivative works from the Software, in whole or in part,
+in source or binary form, for personal or commercial purposes, without prior
+explicit written permission from the copyright holder.
+
+Viewing this repository on GitHub is subject solely to GitHub's Terms of
+Service and confers no additional rights.
+
+Third-Party Components:
+This repository incorporates third-party open-source dependencies governed by
+their own respective permissive licenses (MIT, Apache-2.0, BSD-3-Clause,
+Unlicense, and Unicode-3.0). See THIRD_PARTY_NOTICES.md for full details,
+copyright attributions, and verbatim third-party license texts. Nothing in
+this notice restricts rights granted directly by those third-party licenses.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

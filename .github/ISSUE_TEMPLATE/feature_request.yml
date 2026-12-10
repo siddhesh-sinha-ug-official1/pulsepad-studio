@@ -1,0 +1,28 @@
+name: Feature Request
+description: Suggest a controller hardware capability, audio/haptics improvement, or desktop UX enhancement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Hardware or Workflow Need
+      description: Which controller(s) or desktop workflow would this improve, and what limitation do you hit today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Behavior
+      description: Describe how you expect the feature to behave in PulsePad Studio.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: policy
+    attributes:
+      label: Design Alignment
+      options:
+        - label: I confirm this request aligns with PulsePad Studio's offline, strictly 1:1 non-macro competitive policy (no macros, rapid-fire, anti-recoil, or anti-cheat bypasses).
+          required: true

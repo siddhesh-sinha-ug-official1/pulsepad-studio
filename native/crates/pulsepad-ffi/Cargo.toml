@@ -1,0 +1,18 @@
+[package]
+name = "pulsepad-ffi"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+name = "pulsepad_engine"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pulsepad-core = { path = "../pulsepad-core" }
+pulsepad-protocol = { path = "../pulsepad-protocol" }
+pulsepad-win = { path = "../pulsepad-win" }
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true

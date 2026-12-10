@@ -1,0 +1,10 @@
+[package]
+name = "pulsepad-dsp"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+pulsepad-core = { path = "../pulsepad-core" }
+zeroize.workspace = true

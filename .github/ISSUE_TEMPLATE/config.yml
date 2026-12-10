@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability (Private Report)
+    url: https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/security/advisories/new
+    about: Privately report security issues or unsafe driver/IOCTL/FFI behavior instead of opening a public issue.
+  - name: Installation & Driver Troubleshooting Guide
+    url: https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio#installation-guide-windows-10--11-x64
+    about: Setup steps for Windows Installer, Portable Zip, ViGEmBus, HidHide, and HidHide emergency recovery.

@@ -1,0 +1,12 @@
+[package]
+name = "pulsepad-codecs"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[dependencies]
+rusty-opus.workspace = true
+bt-classic-sbc.workspace = true
+thiserror.workspace = true
+zeroize.workspace = true

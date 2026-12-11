@@ -13,7 +13,7 @@ body:
     attributes:
       label: PulsePad Studio Version & Install Method
       description: Release version and whether you used Setup.exe, Portable Zip, or built from source.
-      placeholder: "v2.3.1 — Windows Installer (Setup.exe)"
+      placeholder: "v2.3.2 — Windows Installer (Setup.exe)"
     validations:
       required: true
 

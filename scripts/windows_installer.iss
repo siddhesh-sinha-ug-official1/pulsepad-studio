@@ -3,7 +3,7 @@
 ; Zero Admin UAC prompt required; preserves %LOCALAPPDATA%\PulsePadStudio profiles across upgrades/uninstalls.
 
 #ifndef AppVersion
-  #define AppVersion "2.3.1"
+  #define AppVersion "2.3.2"
 #endif
 #ifndef StageDir
   #error "StageDir must be provided via /DStageDir=<path>"
@@ -25,7 +25,7 @@ AppPublisher=Siddhesh Sinha
 AppPublisherURL=https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio
 AppSupportURL=https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/issues
 AppUpdatesURL=https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/releases
-AppCopyright=Copyright (C) 2026 Siddhesh Sinha. All rights reserved.
+AppCopyright=Copyright (C) 2026 Siddhesh Sinha — GNU AGPL-3.0 / Commercial
 DefaultDirName={localappdata}\Programs\PulsePad Studio
 DefaultGroupName=PulsePad Studio
 DisableProgramGroupPage=yes

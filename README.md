@@ -11,7 +11,7 @@
     <a href="https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/actions/workflows/windows-ci.yml"><img src="https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/actions/workflows/windows-ci.yml/badge.svg" alt="Windows CI" /></a>
     <a href="https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/releases/latest"><img src="https://img.shields.io/github/v/release/siddhesh-sinha-ug-official1/pulsepad-studio?label=Release&color=00C2FF" alt="Latest Release" /></a>
     <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0F141C" alt="Windows 10/11 x64" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-All%20Rights%20Reserved-334155" alt="License: All Rights Reserved" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0%20%2B%20Commercial-00C2FF" alt="License: GNU AGPL-3.0 + Commercial Dual License" /></a>
   </p>
 </div>
 
@@ -226,9 +226,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package_windows_re
 
 ## Reach Out & Maintainer Contact
 
-- **Bug Reports & Hardware Compatibility:** Open a structured issue via [**GitHub Issues**](https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/issues/new/choose).
+- **Bug Reports, Feature Requests & Hardware Compatibility:** Open a structured issue via [**GitHub Issues**](https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/issues/new/choose).
+- **Commercial Dual-Licensing & Collaboration Inquiries:** For proprietary/closed-source integration, commercial gaming hardware bundling, or collaboration inquiries, email [**`siddhesh.sinha.ug.official1@gmail.com`**](mailto:siddhesh.sinha.ug.official1@gmail.com) or open a [**Commercial Licensing / Collaboration Inquiry**](https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/issues/new/choose).
 - **Security Vulnerabilities:** Report privately via [**GitHub Private Vulnerability Reporting**](https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/security/advisories/new) — see [`SECURITY.md`](SECURITY.md).
-- **Maintainer:** [@siddhesh-sinha-ug-official1](https://github.com/siddhesh-sinha-ug-official1)
+- **Maintainer:** Siddhesh Sinha ([@siddhesh-sinha-ug-official1](https://github.com/siddhesh-sinha-ug-official1))
 
 ---
 
@@ -237,6 +238,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package_windows_re
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — 8-slot resource-bus topology, ABI v4 contract (`3048 B`), security model, and ADRs
 - [`docs/HARDWARE_VALIDATION_MATRIX.md`](docs/HARDWARE_VALIDATION_MATRIX.md) — Automated test suite, live Release soak metrics, and hardware validation results
 - [`CHANGELOG.md`](CHANGELOG.md) — Release history
-- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Bug reporting and contribution policy
-- [`LICENSE`](LICENSE) — **All Rights Reserved — No License Granted** (strict proprietary hold with no usage, copying, modification, or redistribution rights granted without prior written permission while final licensing is being decided)
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — Bug reporting, pull requests, contributor licensing, and local verification
+- [`LICENSE`](LICENSE) & [`NOTICE`](NOTICE) — Dual-licensed under **GNU AGPL-3.0** (free for gamers, personal use, and open-source forks/adaptations that preserve [`NOTICE`](NOTICE), prominently credit **Siddhesh Sinha (`@siddhesh-sinha-ug-official1`)**, and share full source under AGPL-3.0) **OR** a separate **Commercial License** (email [`siddhesh.sinha.ug.official1@gmail.com`](mailto:siddhesh.sinha.ug.official1@gmail.com) for closed-source/commercial products or hardware bundling)
 - [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) — Full SPDX audit and license texts for all **48 external Rust crates**, **28 Dart/Flutter packages**, and Google Material Design Icons (`0` copyleft dependencies)

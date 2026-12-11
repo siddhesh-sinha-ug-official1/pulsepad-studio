@@ -1,0 +1,32 @@
+name: Commercial Licensing or Collaboration Inquiry
+description: Inquire about commercial dual-licensing, hardware/peripheral bundling, proprietary integration, or engineering collaboration.
+title: "[Inquiry] "
+labels:
+  - inquiry
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Welcome! You are always welcome to email privately at **siddhesh.sinha.ug.official1@gmail.com**, or leave a public note here and I will follow up.
+  - type: input
+    id: org_context
+    attributes:
+      label: Name / Organization / Context
+      placeholder: "e.g., Your name, studio, peripheral brand, or team"
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: What are you exploring or building?
+      description: Briefly describe the commercial licensing scope, proprietary integration, hardware bundle, or collaboration you have in mind.
+    validations:
+      required: true
+  - type: input
+    id: reply_to
+    attributes:
+      label: Best Way to Reach You
+      description: Email address or preferred handle for follow-up.
+      placeholder: "you@example.com"
+    validations:
+      required: true

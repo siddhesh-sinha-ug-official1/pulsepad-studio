@@ -1,4 +1,6 @@
-# PulsePad Studio v2.3.1 — Hardware Validation & Test Matrix
+# PulsePad Studio v2.3.2 — Hardware Validation & Test Matrix
+
+*(Engine, protocol, audio, and UI binaries in `v2.3.2` are identical to the `v2.3.1` live-hardware baseline below, refreshed with the GNU AGPL-3.0 + Commercial Dual License, bundled `NOTICE`, and updated in-app updater/installer license notices.)*
 
 This report separates **Automated Software & Live-Hardware Proofs** (verified locally on Windows 11 x64) from **Interactive In-Game Checks** (which require launching a game and verifying live gameplay feel).
 

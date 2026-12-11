@@ -1,0 +1,27 @@
+PulsePad Studio
+Copyright (c) 2026 Siddhesh Sinha (@siddhesh-sinha-ug-official1)
+
+This project is dual-licensed under:
+  1. The GNU Affero General Public License v3.0 (AGPL-3.0) — see LICENSE; OR
+  2. A separate Commercial License available from the copyright holder
+     (siddhesh.sinha.ug.official1@gmail.com | https://github.com/siddhesh-sinha-ug-official1).
+
+Attribution & Origin Notice for Forks, Redistributions, and Adaptations:
+  Any copy, fork, binary redistribution, hosted/cloud deployment, or adaptation of
+  PulsePad Studio (including its Rust multi-controller engine, Sony/Xbox HID &
+  Bluetooth audio/haptics protocol stack, ViGEmBus/HidHide integration, ABI v4 FFI
+  layer, Component Manager/self-updater, or Flutter desktop UI) distributed or
+  operated under AGPL-3.0 MUST preserve this NOTICE and copyright header,
+  prominently credit PulsePad Studio and Siddhesh Sinha (@siddhesh-sinha-ug-official1),
+  clearly state any modifications made, and make full corresponding source code
+  available under AGPL-3.0.
+
+Commercial Licensing:
+  If you wish to integrate PulsePad Studio (in whole or in part) into proprietary or
+  closed-source software, bundle it with commercial gaming hardware/peripherals, or
+  operate a commercial product/service without AGPL-3.0 source-sharing obligations,
+  contact siddhesh.sinha.ug.official1@gmail.com to obtain a commercial license.
+
+Third-Party Components:
+  All external Rust crates and Dart/Flutter packages are strictly permissive
+  (MIT, Apache-2.0, BSD-3-Clause, Unlicense/MIT, Unicode-3.0). See THIRD_PARTY_NOTICES.md.

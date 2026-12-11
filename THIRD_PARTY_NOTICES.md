@@ -1,6 +1,6 @@
 # Third-Party Notices & Transitive License Audit
 
-PulsePad Studio is currently under a strict **All Rights Reserved — No License Granted** copyright hold (see [`LICENSE`](LICENSE)).
+PulsePad Studio is dual-licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** and a separate **Commercial License** (see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE)).
 
 Every third-party native Rust dependency resolved in `native/Cargo.lock` (**48 external crates**) and every Flutter/Dart dependency resolved in `pubspec.lock` (**28 packages**, plus Google Material Design Icons) is **strictly permissive** (`MIT`, `Apache-2.0`, `BSD-3-Clause`, `Unlicense OR MIT`, `Unicode-3.0`). **Zero** GPL, LGPL, AGPL, or MPL code or binaries are linked, bundled, or copied.
 

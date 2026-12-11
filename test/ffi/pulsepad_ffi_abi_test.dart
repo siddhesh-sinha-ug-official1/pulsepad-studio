@@ -87,7 +87,7 @@ void main() {
 
           // Offline Component Package Manager RPCs (zero network calls, < 5 ms, all 4 entries)
           final inv = await svc.queryComponents();
-          expect(inv.appVersion, '2.3.1');
+          expect(inv.appVersion, '2.3.2');
           expect(inv.entries.length, 4);
           expect(inv.entryById(ComponentId.pulsepadStudio), isNotNull);
           expect(inv.entryById(ComponentId.vigembus), isNotNull);

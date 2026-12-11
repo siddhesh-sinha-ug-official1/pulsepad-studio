@@ -4,6 +4,12 @@ All notable changes to **PulsePad Studio** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.2] - 2026-12-11
+
+### Changed
+- **Open-Source Release License (`GNU AGPL-3.0` + Commercial Dual License + `NOTICE`):** Replaced the temporary proprietary hold with the verbatim **GNU Affero General Public License v3.0** ([`LICENSE`](LICENSE)) paired with [`NOTICE`](NOTICE) (free for gamers, personal use, and open-source forks/adaptations that preserve attribution to **Siddhesh Sinha (`@siddhesh-sinha-ug-official1`)** and share source under AGPL-3.0, plus paid commercial dual-licensing available via `siddhesh.sinha.ug.official1@gmail.com`).
+- **Community, Packaging & UI Alignment:** Added `.github/ISSUE_TEMPLATE/commercial_inquiry.yml`, updated `README.md`, `CONTRIBUTING.md`, `THIRD_PARTY_NOTICES.md`, the in-app self-updater confirmation dialog, `Runner.rc`, `windows_installer.iss` (installer EULA now displays GNU AGPL-3.0), `package_windows_release.ps1` (bundles `NOTICE` alongside `LICENSE` and `THIRD_PARTY_NOTICES.md`), and `scripts/check_repo_hygiene.py` license/email parity checks.
+
 ## [2.3.1] - 2026-12-11
 
 ### Fixed
@@ -34,6 +40,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Toggleable Live Diagnostics Drawer:** Zero-overhead when closed; mounts an all-pads health matrix, stick circularity visualizer, 2-finger touchpad canvas, 6-axis IMU horizon, motor bench, and test tone tools on demand.
 - **Windows x64 Release Packaging & Custom App Icon:** Custom multi-resolution Obsidian Studio app icon (`16..256 px` `.ico` + `WNDCLASSEXW` multi-DPI icon loading), per-user Inno Setup 6 installer (`PulsePad-Studio-Windows-x64-Setup.exe`), self-contained Portable Zip (`PulsePad-Studio-Windows-x64.zip`), `SHA256SUMS.txt`, deterministic repository hygiene/SPDX gate, and automated Windows CI & Release workflows.
 
+[2.3.2]: https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/releases/tag/v2.3.2
 [2.3.1]: https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/releases/tag/v2.3.1
 [2.3.0]: https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/releases/tag/v2.3.0
 [2.2.0]: https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/releases/tag/v2.2.0

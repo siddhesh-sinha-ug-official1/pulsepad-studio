@@ -908,7 +908,7 @@ class DevicesSystemView extends StatelessWidget {
         'Downloads the official release over HTTPS and verifies its SHA-256 checksum against SHA256SUMS.txt before applying.',
         'Flushes saved profiles and uncloaks active HidHide session devices cleanly, then closes and relaunches PulsePad Studio automatically.',
         'Your profiles in %LOCALAPPDATA%\\PulsePadStudio\\profiles.json are preserved.',
-        'License notice: PulsePad Studio remains governed by the bundled LICENSE (All Rights Reserved — No License Granted).',
+        'License notice: PulsePad Studio is dual-licensed under GNU AGPL-3.0 (or a separate Commercial License — see LICENSE and NOTICE).',
       ]);
     } else if (entry.id == ComponentId.pulsepadStudio && uninstall) {
       bullets.addAll([

@@ -26,6 +26,11 @@ ALLOWED_PATH_USERS = {
     "runneradmin",
 }
 
+# Explicitly approved public maintainer contact email(s)
+ALLOWED_PUBLIC_EMAILS = {
+    "siddhesh.sinha.ug.official1@gmail.com",
+}
+
 # RFC-safe locally-administered or example MAC addresses allowed in docs/tests
 ALLOWED_MAC_PREFIXES = (
     "02:00:00:",
@@ -200,8 +205,14 @@ def check_paths_and_content(files: list[str], errors: list[str]) -> None:
                 errors.append(f"[SECRET:{kind}] {norm}:{ln} matched potential secret pattern")
 
         for m in EMAIL_RE.finditer(text):
+            full_email = m.group(0).lower()
             domain = m.group(1).lower()
-            if domain not in ("users.noreply.github.com", "example.com", "example.org"):
+            if full_email not in ALLOWED_PUBLIC_EMAILS and domain not in (
+                "users.noreply.github.com",
+                "example.com",
+                "example.org",
+                "fsf.org",
+            ):
                 ln = text.count("\n", 0, m.start()) + 1
                 errors.append(f"[PII_EMAIL] {norm}:{ln} contains email address ({m.group(0)})")
 
@@ -243,7 +254,7 @@ def check_rust_licenses_and_notices(notices_text: str, errors: list[str]) -> tup
                 errors.append(f"[RUST_WS] Workspace crate {name} must have publish = false (got {pkg.get('publish')!r})")
             if pkg.get("license") is not None:
                 errors.append(
-                    f"[RUST_WS] Workspace crate {name} must not declare SPDX license={pkg.get('license')!r} while root LICENSE is All Rights Reserved"
+                    f"[RUST_WS] Workspace crate {name} should use workspace license-file pointing to root LICENSE (got license={pkg.get('license')!r})"
                 )
             lic_file = pkg.get("license_file")
             if not lic_file:
@@ -307,18 +318,27 @@ def check_top_level_license_parity(notices_text: str, errors: list[str]) -> None
         errors.append("[LICENSE] Root LICENSE file missing")
         return
     lic_text = lic_path.read_text(encoding="utf-8")
-    if "All rights reserved" not in lic_text and "All Rights Reserved" not in lic_text:
-        errors.append("[LICENSE] Root LICENSE missing expected All Rights Reserved header")
-    if "NO LICENSE GRANTED" not in lic_text:
-        errors.append("[LICENSE] Root LICENSE missing expected NO LICENSE GRANTED clause")
+    if "GNU AFFERO GENERAL PUBLIC LICENSE" not in lic_text:
+        errors.append("[LICENSE] Root LICENSE missing expected GNU AFFERO GENERAL PUBLIC LICENSE header")
+    if "Version 3, 19 November 2007" not in lic_text:
+        errors.append("[LICENSE] Root LICENSE missing expected Version 3, 19 November 2007 line")
+
+    notice_path = REPO_ROOT / "NOTICE"
+    if not notice_path.is_file():
+        errors.append("[NOTICE] Root NOTICE file missing")
+    else:
+        notice_text = notice_path.read_text(encoding="utf-8")
+        for req in ("AGPL-3.0", "Commercial License", "Siddhesh Sinha", "siddhesh.sinha.ug.official1@gmail.com"):
+            if req not in notice_text:
+                errors.append(f"[NOTICE] Root NOTICE missing required clause/attribution: {req!r}")
 
     rc_text = (REPO_ROOT / "windows" / "runner" / "Runner.rc").read_text(encoding="utf-8")
-    if "MIT License" in rc_text:
-        errors.append("[LICENSE] windows/runner/Runner.rc still claims MIT License")
+    if "MIT License" in rc_text or "All rights reserved" in rc_text:
+        errors.append("[LICENSE] windows/runner/Runner.rc contains stale license/copyright text")
 
     notices_head = "\n".join(notices_text.splitlines()[:8])
-    if "MIT License" in notices_head:
-        errors.append("[LICENSE] THIRD_PARTY_NOTICES.md intro still claims top-level MIT License")
+    if "MIT License" in notices_head or "NO LICENSE GRANTED" in notices_head:
+        errors.append("[LICENSE] THIRD_PARTY_NOTICES.md intro contains stale top-level license text")
 
     for required_heading in ("### A. MIT License", "### B. BSD-3-Clause License", "### C. Apache License, Version 2.0", "### D. Unicode-3.0 License"):
         if required_heading not in notices_text:
@@ -359,7 +379,7 @@ def main() -> int:
 
     print(
         f"HYGIENE CHECK PASSED: {len(files)} files clean | "
-        f"{ws_count} workspace crates (All Rights Reserved, publish=false) | "
+        f"{ws_count} workspace crates (GNU AGPL-3.0 + Commercial Dual License, publish=false) | "
         f"{ext_count}/{ext_count} external Rust crates permissive & noticed | "
         f"{dart_count}/{dart_count} Dart packages noticed | 0 leaks"
     )

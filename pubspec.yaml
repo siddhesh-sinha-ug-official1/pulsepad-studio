@@ -1,7 +1,7 @@
 name: pulsepad_studio
 description: "Offline-by-default Windows multi-controller hub for DualSense, DualShock 4, and Xbox controllers with low-latency wireless audio, phase-aligned haptics, adaptive triggers, component manager, and toggleable diagnostics."
 publish_to: 'none'
-version: 2.3.1+5
+version: 2.3.2+6
 
 environment:
   sdk: ^3.14.0

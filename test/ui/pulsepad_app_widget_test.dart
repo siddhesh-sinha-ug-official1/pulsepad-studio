@@ -371,7 +371,7 @@ class _FakeStudioBackend implements PulsePadBackend {
   @override
   Future<ComponentInventoryModel> queryComponents() async =>
       ComponentInventoryModel(
-        appVersion: '2.3.1',
+        appVersion: '2.3.2',
         installMode: ComponentInstallMode.installed,
         installDir: r'C:\Users\User\AppData\Local\Programs\PulsePad Studio',
         entries: [
@@ -381,8 +381,8 @@ class _FakeStudioBackend implements PulsePadBackend {
             publisher: 'Siddhesh Sinha',
             installed: true,
             installMode: ComponentInstallMode.installed,
-            installedVersion: '2.3.1',
-            latestVersion: appUpdateAvailable ? '2.4.0' : '2.3.1',
+            installedVersion: '2.3.2',
+            latestVersion: appUpdateAvailable ? '2.4.0' : '2.3.2',
             updateStatus: appUpdateAvailable
                 ? ComponentUpdateStatus.updateAvailable
                 : ComponentUpdateStatus.upToDate,
@@ -858,7 +858,7 @@ void main() {
       await tester.tap(find.text('Update to v2.4.0'));
       await tester.pumpAndSettle();
       expect(find.text('Update PulsePad Studio?'), findsOneWidget);
-      expect(find.textContaining('All Rights Reserved'), findsOneWidget);
+      expect(find.textContaining('GNU AGPL-3.0'), findsOneWidget);
       expect(backend.installedComponents, isEmpty);
 
       await tester.tap(find.text('Continue to Update'));

@@ -71,6 +71,7 @@ try {
 
     # 2. Bundle legal files & offline Quick Start README.txt
     Copy-Item -Path (Join-Path $repoRoot 'LICENSE') -Destination $bundleDir -Force
+    Copy-Item -Path (Join-Path $repoRoot 'NOTICE') -Destination $bundleDir -Force
     Copy-Item -Path (Join-Path $repoRoot 'THIRD_PARTY_NOTICES.md') -Destination $bundleDir -Force
 
     $readmeTxt = @"
@@ -114,10 +115,12 @@ Settings, Diagnostics & Uninstall
   Windows Settings -> Apps (Installer), or delete this folder (Portable).
   To remove saved profiles too, delete %LOCALAPPDATA%\PulsePadStudio.
 
-Project & Issue Tracker
------------------------
+Project, License & Contact
+--------------------------
 https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio
-See LICENSE and THIRD_PARTY_NOTICES.md in this folder for license terms and attributions.
+Dual-licensed under GNU AGPL-3.0 (see LICENSE and NOTICE) or a separate Commercial License.
+Commercial / collaboration inquiries: siddhesh.sinha.ug.official1@gmail.com
+See THIRD_PARTY_NOTICES.md in this folder for third-party dependency attributions.
 "@
     Write-Utf8NoBom -Path (Join-Path $bundleDir 'README.txt') -Content ($readmeTxt -replace "`r`n", "`n" -replace "`n", "`r`n")
 
@@ -131,6 +134,7 @@ See LICENSE and THIRD_PARTY_NOTICES.md in this folder for license terms and attr
         'data\app.so',
         'data\flutter_assets\assets\icon\pulsepad_icon.png',
         'LICENSE',
+        'NOTICE',
         'THIRD_PARTY_NOTICES.md',
         'README.txt'
     )

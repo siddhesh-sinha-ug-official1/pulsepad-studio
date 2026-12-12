@@ -1,36 +1,21 @@
 # Security Policy
 
-## Supported Versions
+## Supported versions
 
-| Version | Security Updates |
-| --- | --- |
-| `2.3.x` | Supported |
-| `< 2.3.0` | Unsupported |
+Security fixes are applied to the current `2.3.x` release series.
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-Please **do not** report security vulnerabilities in public GitHub issues.
+Please do not open a public GitHub issue for security bugs. Report them privately via [GitHub Security Advisories](https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/security/advisories/new) with:
 
-Submit vulnerabilities privately through [**GitHub Private Vulnerability Reporting**](https://github.com/siddhesh-sinha-ug-official1/pulsepad-studio/security/advisories/new). Include:
-- Affected PulsePad Studio version and Windows build (`winver`)
-- Component involved (Rust native engine, FFI ABI v4 boundary, Win32 runner, Component Package Manager / self-updater, HidHide/ViGEmBus IOCTL client, or local UDP loopback server)
-- Minimal reproduction steps or proof-of-concept payload (redacted of personal paths/MACs)
+- The PulsePad Studio version and Windows build (`winver`)
+- Which part is affected (Rust engine, `pulsepad_engine.dll` FFI, Win32 runner, updater/driver installer, ViGEmBus/HidHide client, or local UDP server)
+- Steps to reproduce (with personal paths and Bluetooth MAC addresses redacted)
 
-We aim to acknowledge private reports within 72 hours and coordinate a fix before public disclosure.
+## Network, driver & local port boundaries
 
-## Security & Privacy Architecture Boundaries
-
-- **Offline by Default (Zero Telemetry, Zero Background Traffic):** PulsePad Studio makes zero automatic or background outbound network requests, collects zero telemetry, and embeds zero crash-reporting uploaders.
-- **Explicit User-Triggered Update & Driver Network Policy:** Outbound HTTPS requests occur **only** when the user explicitly clicks **Check for Updates**, **Install**, or **Update** inside **Devices & System -> Components, Drivers & Updates**. All requests are strictly constrained to:
-  - **Protocol & Transport:** Native Windows `WinHTTP` requiring HTTPS (`TLS 1.2+`), cookies disabled (`WINHTTP_DISABLE_COOKIES`), explicit timeouts, and manual redirect validation (`<= 5` hops, rejecting non-HTTPS downgrades, `@` userinfo, IP literals, and non-443 ports).
-  - **Closed Host Allowlist (6 Hosts Only):** `api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`, `aka.ms`, and `download.visualstudio.microsoft.com`.
-  - **Cryptographic Verification Before Execution:**
-    - **PulsePad Studio self-updates** are verified via streaming Windows CNG `BCrypt` SHA-256 against `SHA256SUMS.txt` from the same non-draft, non-prerelease GitHub Release (with ZIP Central-Directory traversal/symlink/bomb validation for Portable archives and post-exit SHA-256 re-verification for `Setup.exe`). Note: community PulsePad Studio binaries are unsigned; integrity relies on HTTPS + GitHub Release `SHA256SUMS.txt` verification.
-    - **Optional drivers & runtimes (ViGEmBus, HidHide, VC++ x64)** are locked with `FILE_SHARE_READ`-only handles and verified via `WinVerifyTrust` (`WINTRUST_ACTION_GENERIC_VERIFY_V2`, which may contact Windows CA CRL/OCSP endpoints to check certificate revocation) plus exact leaf signer Subject CN matching (`Nefarius Software Solutions e.U.` or `Microsoft Corporation`) held continuously across UAC handoff.
-- **Loopback-Only Local UDP Servers:**
-  - **Cemuhook DSU Motion Server (`127.0.0.1:26760`):** Optional local motion server (enabled only for local emulators/clients on the same PC) bound strictly to `127.0.0.1` with `SO_EXCLUSIVEADDRUSE`, rejecting any non-loopback datagrams, enforcing `port >= 1024`, and rate-limiting incoming packets.
-  - **CueBus Local Feedback Receiver (`127.0.0.1:17421`):** Strictly loopback-only (`127.0.0.1`, `SO_EXCLUSIVEADDRUSE`, rate-limited) for local haptic cue integration. Neither server binds to LAN or external network interfaces.
-- **Driver & Memory Safety:**
-  - Zero bundled kernel drivers, zero unsigned drivers, and zero Test-Signing Mode.
-  - Optional ViGEmBus (`v1.22.0`) and HidHide (`v1.5.230.0`) interaction uses documented public Win32 `DeviceIoControl` interfaces only, with write-ahead crash journaling (`%LOCALAPPDATA%\PulsePadStudio\hidhide_session.json`) and process-scoped exclusive lockfiles so physical pads are never stranded cloaked.
-  - Acoustic verification (`pulsepad-hil.exe audio-verify`) keeps microphone PCM strictly in `Zeroizing` RAM buffers and re-mutes the DualSense microphone via RAII + `Ctrl+C` drop guards (zero audio written to disk).
+- PulsePad Studio makes no background network connections and sends no telemetry.
+- Outbound HTTPS requests happen only when you click *Check for Updates*, *Install*, or *Update* under **Devices & System -> Components, Drivers & Updates**, using Windows `WinHTTP` (`TLS 1.2+`, cookies disabled, capped redirects) restricted to `api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`, `aka.ms`, and `download.visualstudio.microsoft.com`.
+- Self-update archives are checked against `SHA256SUMS.txt` from the matching GitHub Release before extraction/execution (note that community builds of PulsePad Studio itself are not Authenticode-signed). Third-party installers (ViGEmBus, HidHide, VC++ x64) are verified with `WinVerifyTrust` against expected signer CNs (`Nefarius Software Solutions e.U.` or `Microsoft Corporation`) before UAC elevation.
+- The local Cemuhook DSU motion server (`127.0.0.1:26760`) and local haptic cue receiver (`127.0.0.1:17421`) bind only to `127.0.0.1` (`SO_EXCLUSIVEADDRUSE`) and drop non-loopback packets.
+- ViGEmBus (`v1.22.0`) and HidHide (`v1.5.230.0`) are optional user-installed WHQL drivers accessed over standard `DeviceIoControl` handles, with hidden device state recorded in `%LOCALAPPDATA%\PulsePadStudio\hidhide_session.json` so pads can be unhidden after an unexpected exit.

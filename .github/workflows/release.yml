@@ -205,12 +205,12 @@ jobs:
           $notes = @'
           ## PulsePad Studio __TAG__ (Windows 10/11 x64)
 
-          Offline-by-default (zero telemetry, zero background network traffic), low-latency Windows x64 multi-controller hub (Flutter + Rust) for **Sony DualSense / DualSense Edge**, **DualShock 4**, and **Xbox** controllers (up to 8 simultaneous pads), now featuring an on-demand **Component Package Manager & Verified In-Place Self-Updater**.
+          Windows 10/11 (x64) controller utility for Sony DualSense, DualSense Edge, DualShock 4, and Xbox controllers over USB and Bluetooth.
 
           ### Downloads
-          - **Windows Installer (`PulsePad-Studio-Windows-x64-Setup.exe`)** — Per-user install (no Admin UAC prompt required), Start Menu & optional Desktop shortcut, preserves `%LOCALAPPDATA%\PulsePadStudio\profiles.json` on upgrades.
-          - **Portable Archive (`PulsePad-Studio-Windows-x64.zip`)** — Right-click -> **Extract All...** into a normal user folder and run `pulsepad_studio.exe`.
-          - **Checksums (`SHA256SUMS.txt`)** — Verify downloads before running.
+          - `PulsePad-Studio-Windows-x64-Setup.exe` — Per-user installer (no Administrator prompt needed), creates a Start Menu shortcut, and keeps `%LOCALAPPDATA%\PulsePadStudio\profiles.json` on updates.
+          - `PulsePad-Studio-Windows-x64.zip` — Portable zip; extract to a normal user folder and run `pulsepad_studio.exe`.
+          - `SHA256SUMS.txt` — SHA-256 digests for both downloads.
 
           ### SHA-256 Checksums
           ```text
@@ -222,12 +222,12 @@ jobs:
           Get-FileHash .\PulsePad-Studio-Windows-x64-Setup.exe -Algorithm SHA256
           ```
 
-          ### First-Run & Driver Notes
-          - **Windows SmartScreen:** Because this community desktop release is unsigned, Edge/Chrome and Windows SmartScreen may warn on first run. Verify the SHA-256 checksum above, then choose **More info -> Run anyway**.
-          - **Runtime:** Requires Windows 10/11 (x64) and [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe) (usually already installed on gaming PCs).
-          - **Optional WHQL Drivers & In-App Updates:** Native Passthrough works with zero drivers. Open **Devices & System -> Components, Drivers & Updates** inside PulsePad Studio to check versions on demand, install/update/uninstall WHQL **ViGEmBus** and **HidHide** (with Authenticode verification and fail-closed HidHide uncloak safety), or apply verified in-place PulsePad Studio updates without manual reinstall. See `README.md` for full setup and emergency uncloak instructions.
+          ### Notes
+          - **SmartScreen:** Builds are compiled on GitHub Actions without a commercial code-signing certificate, so Edge/Chrome or SmartScreen may warn on first launch (`More info -> Run anyway`).
+          - **Requirements:** Windows 10/11 (x64) and [Microsoft Visual C++ Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+          - **Optional drivers:** Native passthrough works without extra drivers. Virtual Xbox 360 / PS4 output uses [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases/tag/v1.22.0) and optional [HidHide](https://github.com/nefarius/HidHide/releases/tag/v1.5.230.0) (both can also be installed from **Devices & System -> Components, Drivers & Updates** inside the app).
 
-          See [`CHANGELOG.md`](https://github.com/__REPO__/blob/__TAG__/CHANGELOG.md) for full details.
+          See [`CHANGELOG.md`](https://github.com/__REPO__/blob/__TAG__/CHANGELOG.md) for release changes.
           '@.Replace('__TAG__', $tag).Replace('__REPO__', $env:GITHUB_REPOSITORY).Replace('__SUMS__', $sumsContent)
           $enc = New-Object System.Text.UTF8Encoding($false)
           [System.IO.File]::WriteAllText($notesFile, $notes, $enc)
